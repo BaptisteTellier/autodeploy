@@ -19,6 +19,7 @@ This advanced PowerShell script automates the customization of Veeam Software Ap
 
 ## What's New (v2.10)
 - **Configuration restore removed (BREAKING)**: the `RestoreConfig` / `ConfigPasswordSo` JSON keys, the `conf/` folder (`unattended.xml`, `veeam_addsoconfpw.sh`, sample `.bco`) and the `offline_repo/` RPM bundle (oathtool/curl) are gone. A JSON with `"RestoreConfig": true` now makes the script fail; with `false` (or `ConfigPasswordSo`) the keys are only reported as unknown and ignored. To restore a configuration, follow the [Veeam unattended restore procedure](https://helpcenter.veeam.com/docs/vbr/userguide/restore_vbr_linux_edit.html?ver=13) after deployment.
+- **`vcsp/` helper scripts removed**: they were not used by `autodeploy.ps1` (VCSP connection is done with the `VCSP*` JSON keys).
 
 ## What's New (v2.9)
 - **New JSON key `HostsEntries`** (array of strings, default `[]`): extra lines appended to `/etc/hosts` on the appliance, written in ordinary Linux hosts-file syntax (`<ip> <name> [alias...]`). Works on all appliance types. Comment lines (`# ...`) are passed through. A single entry may also be given as a bare string. Empty or absent leaves `/etc/hosts` exactly as the image ships it.
@@ -385,8 +386,6 @@ $CustomVBRBlock = @(
 - **VCSP Connection**: Veeam Service service provider integration with credential management & VSPC management agent flag enable
 - (works with optional feature : VBR Tunning to install license)
 - check `/var/log/veeam_init.log` for progression
-- If you want to remotly enable analytics, for cloud init for exemple, check VCSP folder for bash script
-
 
 ### CFG files Only
 - **CFGOnly** : Useful for Packer/CloudInit deployment, you can set parameters to $true thus the script generate only CFG files and do not edit ISO
