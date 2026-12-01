@@ -228,13 +228,6 @@ Default: ""
 Boolean flag to enable VCSP connection. 
 Default: $false
 
-.PARAMETER RestoreConfig
-Boolean flag to enable restoration of the configuration from backup.
-Default: $false
-
-.PARAMETER ConfigPasswordSo
-Security Officer Configuration Password for decrypting the configuration backup during restore.
-
 .PARAMETER Debug
 Enable debug mode for SSH access during installation. When enabled:
 - Keeps SSH service enabled  
@@ -276,7 +269,6 @@ REQUIREMENTS:
 - Optional: JSON configuration file for simplified parameter management
 - Optional: 'license' folder with .lic files for license automation
 - Optional: 'node_exporter' folder with binaries for monitoring deployment
-- Optional: 'conf' folder for unattended configuration restore
 
 USAGE:
 - Place this script in the same directory as your ISO file
@@ -370,7 +362,7 @@ $script:KnownParameters = @(
     'HighAvailabilityEnabled', 'HighAvailabilityTimeout',
     'NodeExporter', 'NodeExporterTLSEnabled', 'LicenseVBRTune', 'LicenseFile', 'SyslogServer',
     'VCSPConnection', 'VCSPUrl', 'VCSPLogin', 'VCSPPassword',
-    'RestoreConfig', 'ConfigPasswordSo', 'Debug', 'VIASingleDisk',
+    'Debug', 'VIASingleDisk',
     'HostsEntries'
 )
 
@@ -418,8 +410,6 @@ function Set-DefaultParameter {
         VCSPUrl                  = ""
         VCSPLogin                = ""
         VCSPPassword             = ""
-        RestoreConfig            = $false
-        ConfigPasswordSo         = ""
         Debug                    = $false
         VIASingleDisk            = $false
         # Extra lines appended to /etc/hosts on the appliance, in Linux hosts-file
@@ -447,6 +437,12 @@ function Update-ParametersFromJSON {
             Set-Variable -Name $name -Value $Config.$name -Scope Script
             $parametersUpdated++
         }
+    }
+
+    # Removed in 2.10: configuration restore. Fail instead of silently deploying without
+    # the restore the user asked for. RestoreConfig=false is harmless and only warns below.
+    if ($Config.PSObject.Properties['RestoreConfig'] -and $Config.RestoreConfig) {
+        throw "RestoreConfig was removed in version 2.10 (configuration restore is no longer supported). Set it to false or remove it from the JSON, then restore the configuration manually after deployment."
     }
 
     # Warn about unknown keys in the JSON (typos, deprecated settings, ...).
@@ -484,13 +480,6 @@ function Test-ParameterSafety {
     $q = "'"; $dq = '"'; $bt = '`'; $dl = '$'; $nl = "`r`n"
 
     $checks = @(
-        # Passed as single-quoted bash args to veeam_addsoconfpw.sh -> a single quote
-        # (or newline) breaks out of the argument. $ and other chars are safe (single
-        # quotes suppress bash expansion).
-        @{ Names = @('VeeamSoPassword', 'VeeamSoMfaSecretKey', 'ConfigPasswordSo')
-           Forbidden = [char[]]($q + $nl)
-           Context = "a single-quoted shell argument" }
-
         # Interpolated into pwsh -Command '... "<value>" ...' in the VCSP block: the bash
         # single quote ('), the PowerShell string quote ("), the PowerShell escape (`)
         # and $ (PS expansion at appliance runtime) all break or alter the command.
@@ -693,7 +682,6 @@ function Initialize-ISOOperation {
         BackupPath = $backupPath
         IsInPlace = [bool]$InPlace
         Mode = if ($CFGOnly) {"CFG ONLY"} elseif ($InPlace) { "In-Place" } else { "Out-of-Place" }
-        RestoreConfig = $RestoreConfig
         Debug = $Debug
     }
 }
@@ -821,7 +809,6 @@ function Get-ModificationSummary {
     $summary += "  Node Exporter: $(if ($NodeExporter) { 'Enabled' } else { 'Disabled' })"
     $summary += "  License Auto-Install: $(if ($LicenseVBRTune) { 'Enabled' } else { 'Disabled' })"
     $summary += "  VCSP Connection: $(if ($VCSPConnection) { 'Enabled' } else { 'Disabled' })"
-    $summary += "  Restore Config: $(if ($ISOInfo.RestoreConfig) { 'Enabled' } else { 'Disabled' })"
     $summary += "  External Managers Installation: $(if ($ExternalManagersInstallationEnabled) { 'Enabled' } else { 'Disabled' }) (timeout ${ExternalManagersInstallationTimeout}s)"
     $summary += "  High Availability: $(if ($HighAvailabilityEnabled) { 'Enabled' } else { 'Disabled' }) (timeout ${HighAvailabilityTimeout}s)"
     }
@@ -847,9 +834,6 @@ function Show-SuccessSummary {
     }
     Write-Host "Appliance Type: $ApplianceType" -ForegroundColor Green
     Write-Host "Mode: $($ISOInfo.Mode)" -ForegroundColor Green
-    if ($ISOInfo.RestoreConfig) {
-        Write-Host "Backup Configuration Restore : $($ISOInfo.RestoreConfig)" -ForegroundColor DarkYellow
-    }
     Write-Host "Debug mode : $($ISOInfo.Debug)" -ForegroundColor DarkYellow
     Write-Host "==================================================================================================" -ForegroundColor Green
 }
@@ -1433,8 +1417,6 @@ function Get-VeeamHostConfigBlock {
         "echo 'Disabling veeam-init service...'",
         "systemctl disable veeam-init",
         "echo 'OK : Service disabled'",
-        "echo 'removing offline repo /tmp/offline_repo if exists'",
-        "rm /tmp/offline_repo -rf"
         "echo 'Restarting getty services...'",
         "systemctl restart getty@tty1.service",
         "systemctl restart getty@tty2.service",
@@ -1465,132 +1447,6 @@ function Get-VeeamHostConfigBlock {
         "systemctl enable veeam-init.service",
         "log 'Veeam Host Manager configuration completed'",
         "log 'end of log /var/log/appliance-installation-logs/post-install.log'"
-    )
-}
-
-function Get-OfflineRepoEnableLine {
-    return @(
-        "cat << EOF >> /etc/yum.repos.d/local-offline.repo",
-        "[local-offline]",
-        "name=Local Offline Repository for oathtool and curl",
-        "enabled=1",
-        "gpgcheck=0",
-        "baseurl=file:///tmp/offline_repo",
-        "EOF"
-    )
-}
-
-function Get-InstalloathtoolOfflineBlock {
-    return @(
-        "log '[1/2] Enabling offline repository...'"
-    ) + (Get-OfflineRepoEnableLine) + @(
-        "log '[2/2] Installing oathtool and curl from RPMs...'",
-        "dnf clean all --releasever 9",
-        "dnf --disablerepo='*' --enablerepo='local-offline' install -y oathtool curl --releasever 9",
-        "log 'oathtool and curl installation completed'",
-        "log 'removing offline repository /etc/yum.repos.d/local-offline.repo'",
-        "rm -f /etc/yum.repos.d/local-offline.repo",
-        "dnf config-manager --set-enabled '*'"
-    )
-}
-
-function Get-VeeamRestoreConfigBlock {
-   
-$commands = @(
-    "sleep 10s"
-)
-
-if ($VeeamSoIsEnabled -eq $true) {
-    $commands += @(
-        "echo 'Configuring SO backup password'",
-        "chmod +x '/etc/veeam/veeam_addsoconfpw.sh'",
-        "/bin/bash /etc/veeam/veeam_addsoconfpw.sh '$ConfigPasswordSo' '$VeeamSoMfaSecretKey' '$VeeamSoPassword'",
-        "echo 'OK : Configuration SO password set'",
-        "sleep 10s"
-    )
-}
-
-$commands += @(
-    "echo 'Restoring configuration...'",
-    '# Temporarily disable pipefail for retry logic',
-    'set +e',
-    'set +o pipefail', 
-    '',
-    "dotnet /opt/veeam/vbr/Veeam.Backup.Configuration.UnattendedRestore.dll /file:/var/lib/veeam/unattended.xml 2>&1 | tee -a /var/log/veeam_configrestore.log",
-    'if [ ${PIPESTATUS[0]} -ne 0 ]; then',
-    '    echo "First attempt failed, retrying in 60 seconds..."',
-    '    sleep 60',
-    '    dotnet /opt/veeam/vbr/Veeam.Backup.Configuration.UnattendedRestore.dll /file:/var/lib/veeam/unattended.xml 2>&1 | tee -a /var/log/veeam_configrestore.log',
-    'fi'
-    '',
-    '# Re-enable strict mode',
-    'set -e',
-    'set -o pipefail',
-    '',
-    'if [ ${PIPESTATUS[0]} -eq 0 ]; then',
-    "echo 'OK : Configuration restored'",
-    "else",
-    "echo 'ERROR : Configuration restore failed 2/2 attempts'",
-    'exit 1',
-    'fi',
-    "echo 'Additional logs:'"
-    )
-
-if ($VeeamSoIsEnabled -eq $true) {
-    $commands += @(  
-    "echo '  - Password SO config: /var/log/veeam_addsoconfpw.log'"
-    ) 
-}
-$commands += @(
-    "echo '  - Config restore: /var/log/veeam_configrestore.log'"
-)
-if ($VeeamSoIsEnabled -eq $true) {
-    $commands += @(  
-    "echo 'Cleaning up oathtool and rm unattended.xml veeam_addsoconfpw.sh ...'",
-    "dnf -y remove oathtool",
-    "dnf clean all",
-    "rm -f /etc/veeam/veeam_addsoconfpw.sh"
-    )
-}
-
-$commands += @(
-    "rm -f /var/lib/veeam/unattended.xml"
-    )
-
-return $commands
-}
-
-function Get-RestoreFileCopyBlock {
-    return @(
-        "# Copy Restore configuration file",
-        "log 'starting restore configuration file copy'",
-        "cp -f /mnt/install/repo/conf/conftoresto.bco /mnt/sysimage/var/lib/veeam/backup/conftoresto.bco",
-        "chmod 600 /mnt/sysimage/var/lib/veeam/backup/conftoresto.bco",
-        "chown root:root /mnt/sysimage/var/lib/veeam/backup/conftoresto.bco",
-        "log 'restore configuration file copy completed'"
-        
-        "# Copy unattended.xml file",
-        "log 'starting unattended.xml file copy'",
-        "cp -f /mnt/install/repo/conf/unattended.xml /mnt/sysimage/var/lib/veeam/unattended.xml",
-        "chmod 600 /mnt/sysimage/var/lib/veeam/unattended.xml",
-        "chown root:root /mnt/sysimage/var/lib/veeam/unattended.xml",
-        "log 'unattended.xml file copy completed'"
-
-        "# Copy veeam_addsoconfpw.sh file",
-        "log 'starting veeam_addsoconfpw.sh file copy'",
-        "cp -f /mnt/install/repo/conf/veeam_addsoconfpw.sh /mnt/sysimage/etc/veeam/veeam_addsoconfpw.sh",
-        "chmod 600 /mnt/sysimage/etc/veeam/veeam_addsoconfpw.sh",
-        "chown root:root /mnt/sysimage/etc/veeam/veeam_addsoconfpw.sh",
-        "log 'veeam_addsoconfpw.sh file copy completed'"
-    )
-}
-
-function Get-OfflineRepoFileCopyBlock {
-    return @(
-        "# Copy Offline Repo files",
-        "log 'starting offline repo copy'",
-        "cp -fr /mnt/install/repo/offline_repo /mnt/sysimage/tmp/offline_repo",
-        "log 'copy offline repo completed'"
     )
 }
 
@@ -1699,25 +1555,6 @@ function Invoke-VSA {
     }
     
     #####
-    #Restore Configuration
-    #####
-    
-    if ($RestoreConfig) {
-        Write-Log "Adding restore configuration..." 'Info'
-        Add-ContentAfterLine -FilePath "vbr-ks.cfg" -TargetLine "/usr/bin/cp -rv /tmp/*.* /mnt/sysimage/var/log/appliance-installation-logs/" -NewLines (Get-RestoreFileCopyBlock)
-        Add-ContentAfterLine -FilePath "vbr-ks.cfg" -TargetLine "/usr/bin/cp -rv /tmp/*.* /mnt/sysimage/var/log/appliance-installation-logs/" -NewLines (Get-OfflineRepoFileCopyBlock)
-
-        Add-ContentAfterLine -FilePath "vbr-ks.cfg" -TargetLine "/opt/veeam/hostmanager/veeamhostmanager --apply_init_config /etc/veeam/vbr_init.cfg" -NewLines (Get-VeeamRestoreConfigBlock)
-        if ($VeeamSoIsEnabled -eq $true) {
-            Add-ContentAfterLine -FilePath "vbr-ks.cfg" -TargetLine 'dnf install -y --nogpgcheck --disablerepo="*" /tmp/static-packages/*.rpm' -NewLines (Get-InstalloathtoolOfflineBlock)
-        }
-        if (-not $CFGOnly) {
-            Add-FolderToISO -TargetISO $isoInfo.TargetISO -LocalPath "conf" -ISOPath "/conf"
-            Add-FolderToISO -TargetISO $isoInfo.TargetISO -LocalPath "offline_repo" -ISOPath "/offline_repo"
-        }
-    }
-
-    #####
     #VCSP Configuration
     #####
 
@@ -1785,11 +1622,10 @@ function Invoke-VIA {
     }
 
     # VSA-only feature flags must NOT be set on non-VSA workflows -- these features rely on
-    # Veeam.Backup.PowerShell / VBR license / unattended config restore which only exist on VSA.
+    # Veeam.Backup.PowerShell / VBR license which only exist on VSA.
     $vsaOnlyFlags = [ordered]@{
         VCSPConnection = $VCSPConnection
         LicenseVBRTune = $LicenseVBRTune
-        RestoreConfig  = $RestoreConfig
         NodeExporter   = $NodeExporter
     }
     foreach ($pair in $vsaOnlyFlags.GetEnumerator()) {
@@ -1898,11 +1734,10 @@ function Invoke-VIAiscsi {
     }
 
     # VSA-only feature flags must NOT be set on non-VSA workflows -- these features rely on
-    # Veeam.Backup.PowerShell / VBR license / unattended config restore which only exist on VSA.
+    # Veeam.Backup.PowerShell / VBR license which only exist on VSA.
     $vsaOnlyFlags = [ordered]@{
         VCSPConnection = $VCSPConnection
         LicenseVBRTune = $LicenseVBRTune
-        RestoreConfig  = $RestoreConfig
         NodeExporter   = $NodeExporter
     }
     foreach ($pair in $vsaOnlyFlags.GetEnumerator()) {
@@ -2011,11 +1846,10 @@ function Invoke-VIAHR {
     }
 
     # VSA-only feature flags must NOT be set on non-VSA workflows -- these features rely on
-    # Veeam.Backup.PowerShell / VBR license / unattended config restore which only exist on VSA.
+    # Veeam.Backup.PowerShell / VBR license which only exist on VSA.
     $vsaOnlyFlags = [ordered]@{
         VCSPConnection = $VCSPConnection
         LicenseVBRTune = $LicenseVBRTune
-        RestoreConfig  = $RestoreConfig
         NodeExporter   = $NodeExporter
     }
     foreach ($pair in $vsaOnlyFlags.GetEnumerator()) {

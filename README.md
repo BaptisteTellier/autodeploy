@@ -17,6 +17,9 @@ This advanced PowerShell script automates the customization of Veeam Software Ap
 - Youtube video - French audi with Eng Sub : [Part 1](https://www.youtube.com/watch?v=Ri877QyX6i8) [Part 2](https://www.youtube.com/watch?v=fIvcHSPhUUM) [Part 3](https://www.youtube.com/watch?v=MwQcrLufKDU) [Part 4](https://www.youtube.com/watch?v=O56TzfvDNT0) [Part 5](https://www.youtube.com/watch?v=-LA9wKzujyA) 
 ---
 
+## What's New (v2.10)
+- **Configuration restore removed (BREAKING)**: the `RestoreConfig` / `ConfigPasswordSo` JSON keys, the `conf/` folder (`unattended.xml`, `veeam_addsoconfpw.sh`, sample `.bco`) and the `offline_repo/` RPM bundle (oathtool/curl) are gone. A JSON with `"RestoreConfig": true` now makes the script fail; with `false` (or `ConfigPasswordSo`) the keys are only reported as unknown and ignored. To restore a configuration, follow the [Veeam unattended restore procedure](https://helpcenter.veeam.com/docs/vbr/userguide/restore_vbr_linux_edit.html?ver=13) after deployment.
+
 ## What's New (v2.9)
 - **New JSON key `HostsEntries`** (array of strings, default `[]`): extra lines appended to `/etc/hosts` on the appliance, written in ordinary Linux hosts-file syntax (`<ip> <name> [alias...]`). Works on all appliance types. Comment lines (`# ...`) are passed through. A single entry may also be given as a bare string. Empty or absent leaves `/etc/hosts` exactly as the image ships it.
   - Entries are **appended**, never replacing the file: the stock `127.0.0.1 localhost ...` and `::1 localhost ...` lines are preserved, since removing them breaks local name resolution on the appliance.
@@ -64,7 +67,6 @@ This advanced PowerShell script automates the customization of Veeam Software Ap
 - (optional) node_exporter enablement
 - (optional) Service Provider (VCSP) integration for v13.0.1+
 - (optional) VBR licensing import and VBR tunning exemple such as Syslog server addition
-- (optional) Support for Automatique unattended configuration restore
 - (optional) Debug mode (enable root and ssh)
 - Enterprise-level logging and error handling
 
@@ -124,12 +126,6 @@ the script calls it directly.
 **Veeam Service Provider support**
 - fill json parameters starting with VCSP
 
-**Configuration Restore**
-- download `conf` folder from repo with inside `unattended.xml`, `veeam_addsoconfpw.sh`, and your bco rename to `conftoresto.bco` (hard coded)
-- Edit `unattended.xml` with your configuration password at BACKUP_PASSWORD. **It's the password for your configuration you set in VBR console.**
-- Set JSON `RestoreConfig` to true and edit with your `ConfigPasswordSo`. **It's the password you set for "configuration backup" as Security Officer.**
-- download `offline_repo` folder and place it at / of the folder where you run the script
-
 ---
 
 ## Quick Start
@@ -182,8 +178,6 @@ the script calls it directly.
     "VCSPUrl": "",
     "VCSPLogin": "",
     "VCSPPassword": "",
-    "RestoreConfig": false,
-    "ConfigPasswordSo": "",
     "Debug": false
     }
     ```
@@ -271,8 +265,6 @@ the script calls it directly.
 | VCSPUrl                             | String | VCSP server address.                                                                                                                                                                              | ""                                               |
 | VCSPLogin                           | String | VCSP tenant login.                                                                                                                                                                                | ""                                               |
 | VCSPPassword                        | String | VCSP tenant password.                                                                                                                                                                             | ""                                               |
-| RestoreConfig                       | Bool   | Enable unattended configuration restore from backup.                                                                                                                                              | false                                            |
-| ConfigPasswordSo                    | String | Security Officer password used to decrypt the configuration backup.                                                                                                                               | ""                                               |
 | ExternalManagersInstallationEnabled | Bool   | VSA 13.1+. Allow installation of external managers. After the timeout expires, Veeam Host Manager automatically disables the option.                                                              | false                                            |
 | ExternalManagersInstallationTimeout | Int    | VSA 13.1+. Timeout (seconds) for the external managers installation window.                                                                                                                       | 3600 (60 min)                                    |
 | HighAvailabilityEnabled             | Bool   | VSA 13.1+. Enable HA mode on the appliance. After the timeout expires, Veeam Host Manager automatically disables the option.                                                                      | false                                            |
@@ -399,34 +391,6 @@ $CustomVBRBlock = @(
 ### CFG files Only
 - **CFGOnly** : Useful for Packer/CloudInit deployment, you can set parameters to $true thus the script generate only CFG files and do not edit ISO
 
-### Automatique Unattended Restore
-- (works with optional feature : VBR Tunning to install license)
-- How unattended.xml works : https://helpcenter.veeam.com/docs/vbr/userguide/restore_vbr_linux_edit.html?ver=13
-- **Restore process can be very long** : check `/var/log/veeam_init.log` for progression
-
-To speedup the process, you can set `"vbr_control.runStart=false"` in the script ( hardcoded `function Get-VeeamHostConfigBlock`)
-- find log - Password SO config: `/var/log/veeam_addsoconfpw.log` & Config restore: `/var/log/veeam_configrestore.log`
-- What veeam_addsoconfpw.sh do :
-```
-Retrieving local IP address
-VSA URL: https://192.168.1.169:10443
-Generating TOTP code (oathtool)
-TOTP code generated
-Step 1/4: Authentication (curl)
-Authentication successful
-Step 2/4: login check
-login verified
-Step 3/4: Add password
-Password added successfully
-Step 4/5: Create current configuration password
-Current configuration password created successfully
-Step 5/5: Final verification
-Final verification successful
-Process completed successfully
-```
-- install curl and oathtool from offline repo and then removes oathtool
-
-
 ---
 
 ## Known issues
@@ -463,7 +427,6 @@ Process completed successfully
 - During installation and after boot, you can try CTRL+ALT+1 to 6 to change TTY, sometimes welcome wizard will dispears and you can check logs
 - Post-install log and Veeam init are stored here : `/var/log/appliance-installation-logs/post-install.log` & `/var/log/veeam_init.log`
 - If you enable NtpRunSync and it fails, customization fails
-- Unattended Configuration Restore logs are stored here : wrong SO Password & TOTP : `/var/log/veeam_addsoconfpw.log` & wrong unattended config password or fail restore : `/var/log/veeam_configrestore.log`
 
 ### Troubleshooting parameters
 

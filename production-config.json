@@ -39,7 +39,5 @@
   "VCSPUrl": "",
   "VCSPLogin": "",
   "VCSPPassword": "",
-  "RestoreConfig": false,
-  "ConfigPasswordSo": "",
   "Debug": false
 }

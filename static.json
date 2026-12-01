@@ -39,7 +39,5 @@
   "VCSPUrl": "192.168.1.202",
   "VCSPLogin": "admin",
   "VCSPPassword": "password",
-  "RestoreConfig": false,
-  "ConfigPasswordSo" : "123p123P123!123",
   "Debug": true
 }
