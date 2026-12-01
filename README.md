@@ -22,7 +22,9 @@ This advanced PowerShell script automates the customization of Veeam Software Ap
 - **New default: cloud-init seed ISO (BREAKING)**: without `LegacyISOPatch`, the script no longer opens the Veeam ISO. It writes `<Hostname>_seed.iso` (volume label `cidata`, a few KB) containing the Veeam autoinstall file, `user-data` (Host Management answer file), `meta-data` and, for static IP, `network-config`, as documented by Veeam for build 13.2.0.193. See [Quick Start (seed ISO)](#quick-start-seed-iso-veeam-1320193).
 - **`LegacyISOPatch`**: set `"LegacyISOPatch": true` to keep the patched-ISO flow. Its output is unchanged.
 - **Migration**: a v2.9 JSON contains legacy-only keys (`SourceISO`, `GrubTimeout`, ...), so it now fails with a message listing them. Add `"LegacyISOPatch": true` to keep the old behavior, or remove those keys to switch to seed mode. A key of the other mode is always rejected when present, whatever its value.
-- **New seed-mode keys**: `SeedISO`, `InstallMode` (`install` / `reinstall` / `none`), `MacAddress`, `NtpStrict`, `VeeamAdminIsTempPassword`, `VeeamAdminIsPasswordCrypted`, `VeeamSoIsTempPassword`, `VeeamSoIsPasswordCrypted`, `DomainAddress`, `DomainOneTimePassword`, `DomainKerberosTicketBase64`, `DomainComputerOU`, `Users` (extra accounts and API keys). Samples: `seed-vsa-dhcp.json`, `seed-vsa-static.json` (every key), `seed-via.json`, `seed-viahr.json`.
+- **New seed-mode keys**: `SeedISO`, `InstallMode` (`install` / `reinstall` / `none`), `MacAddress`, `InterfaceName` (experimental), `NtpStrict`, `VeeamAdminIsTempPassword`, `VeeamSoIsTempPassword`, `DomainAddress`, `DomainOneTimePassword`, `DomainKerberosTicketBase64`, `DomainComputerOU`, `Users` (extra accounts and API keys). Samples: `seed-vsa-dhcp.json`, `seed-vsa-static.json` (every key), `seed-via.json`, `seed-viahr.json`.
+- **Passwords are hashed in the seed ISO**: write cleartext passwords in the JSON; seed mode checks them against the Veeam policy, then writes each one (veeamadmin, veeamso, `Users[]`) as a SHA-512 crypt hash with `isPasswordCrypted: true`. See [Passwords in the seed ISO](#passwords-in-the-seed-iso).
+- **Static IP without a MAC address (experimental)**: `InterfaceName` (for example `eth0`, `ens192`) instead of `MacAddress`. Outside Veeam's documented format.
 - **Seed mode validates before writing**: password policy, Base32 MFA keys, recovery token GUID, hostname, IPv4 addresses and gateway-in-subnet, MAC address, domain join, `Users[]` structure. Messages name the key, never the value.
 - **Seed mode does not use the legacy defaults for secrets or network**: `VeeamAdminPassword` and `Hostname` are required; absent secrets are left out; `UseDHCP` defaults to `true`.
 - **Lab samples**: `powershell/viaproxy.json` and `powershell/vhr.json` had `NodeExporter: true`, which fails on VIA since v2.8; set to `false`.
@@ -155,12 +157,22 @@ the script calls it directly.
     1. Attach the **Veeam ISO** and the **seed ISO** to two CD/DVD drives. Boot order: disk first (a blank disk falls through to the DVD).
     2. Boot: the installer reads the autoinstall file and installs without prompts.
     3. After the install, detach the **Veeam ISO** (keep the seed) and boot from the system disk. cloud-init applies the answer file.
-    4. When the console shows the appliance address, detach the seed ISO and **delete the file**: it contains cleartext secrets.
+    4. When the console shows the appliance address, detach the seed ISO and **delete the file**: it still contains MFA keys, tokens, API keys and the license in cleartext (passwords are hashed).
 
     > Every boot from the Veeam ISO while the seed (with its autoinstall file) is attached **erases the disks**.
     > Physical server: copy the seed files to a FAT32 USB drive labelled `CIDATA` instead of attaching the ISO.
 
 **Static IP**: set `"UseDHCP": false` with `StaticIP`, `Subnet`, `Gateway`, `DNSServers` and the adapter `MacAddress` (Veeam's `network-config` matches the adapter by MAC; pin a static MAC on platforms that assign one at first boot, e.g. Hyper-V). If the configuration is wrong, the appliance silently falls back to DHCP: a DHCP address on the console means the MAC did not match.
+
+**Static IP without the MAC (experimental)**: set `InterfaceName` instead of `MacAddress` to the Linux name of the adapter, as shown on the appliance console or in a previous install (typically `eth0` on Hyper-V, `ens192` or `ens160` with VMware vmxnet3). Only that adapter gets the IP. This is outside Veeam's documented `network-config` format: if the console shows a DHCP address, use `MacAddress`.
+
+#### Passwords in the seed ISO
+
+Write every password in cleartext in the JSON. Seed mode checks each one against the Veeam password policy and checks that they are all different, then writes it to the answer file as a SHA-512 crypt hash (`$6$`, 5000 rounds, random 16-character salt) with `isPasswordCrypted: true`, which Veeam's answer file documents for crypt(3) hashes: the accounts log in with the cleartext password. Do not put hashes in the JSON (a password that starts like a crypt hash, such as `$6$`, is rejected) and do not set `isPasswordCrypted` (rejected too).
+
+Still in cleartext in the seed ISO, because the appliance needs the values themselves: MFA secret keys, the Security Officer recovery token, API key values, the domain one-time password or Kerberos ticket, and the license. Delete the seed ISO after use.
+
+To check a hash, take the salt between the second and third `$` and run `openssl passwd -6 -salt <salt>`: it prints the same hash for the same password.
 
 **Already installed appliance / OVA / Hyper-V template**: set `"InstallMode": "none"` to build a configuration-only seed (no autoinstall file).
 
@@ -271,12 +283,12 @@ the script calls it directly.
 | SeedISO | String | Output file name in the working folder (no folder part). Must not exist yet. | `<Hostname>_seed.iso` |
 | InstallMode | String | `install` (wipe all disks, install), `reinstall` (reinstall OS, keep data disk), `none` (configuration only, no autoinstall file) | install |
 | Hostname | String | **Required.** DNS label, 63 chars max (15 with `DomainAddress`). Written to `meta-data`. | _(none)_ |
-| VeeamAdminPassword | String | **Required.** Cleartext, or a crypt(3) hash with `VeeamAdminIsPasswordCrypted`. | _(none)_ |
-| UseDHCP | Bool | DHCP on every adapter. With `false`, `StaticIP`, `Subnet`, `Gateway`, `DNSServers` and `MacAddress` are required. | true |
+| VeeamAdminPassword | String | **Required.** Cleartext; written to the seed as a SHA-512 crypt hash. | _(none)_ |
+| UseDHCP | Bool | DHCP on every adapter. With `false`, `StaticIP`, `Subnet`, `Gateway`, `DNSServers` and one of `MacAddress` / `InterfaceName` are required. | true |
 | MacAddress | String | MAC of the adapter that gets the static IP, `00:50:56:00:00:01` form. | _(none)_ |
+| InterfaceName | String | Experimental. Linux name of the adapter that gets the static IP (`eth0`, `ens192`…), when the MAC is unknown. Not with `MacAddress`. | _(none)_ |
 | VeeamAdminMfaSecretKey / VeeamSoMfaSecretKey | String | 16 Base32 characters (A-Z, 2-7). Omitted: MFA is configured at first login. | _(omitted)_ |
 | VeeamAdminIsTempPassword / VeeamSoIsTempPassword | Bool | Change password at first login. Not allowed with an MFA secret key. | false |
-| VeeamAdminIsPasswordCrypted / VeeamSoIsPasswordCrypted | Bool | The password value is a crypt(3) hash (policy check skipped). | false |
 | VeeamSoIsEnabled | Bool | `false`: no Security Officer; the other `VeeamSo*` keys are ignored. On `VIAHR`, MFA is then mandatory for veeamadmin and Host Administrators. | true |
 | VeeamSoPassword / VeeamSoRecoveryToken | String | Omitted when empty. Token: GUID `8-4-4-4-12` without braces. | _(omitted)_ |
 | NtpServer | Array | NTP servers; the `ntp` section is omitted when empty. | `[]` |
@@ -286,7 +298,7 @@ the script calls it directly.
 | DomainOneTimePassword | String | One-time password of the pre-staged computer account. | _(omitted)_ |
 | DomainKerberosTicketBase64 | String | Base64 MIT Kerberos credentials cache. | _(omitted)_ |
 | DomainComputerOU | String | OU for the computer account. | _(omitted)_ |
-| Users | Array | Extra accounts in Veeam's native format: `name`, `password`, `role` (`Host Administrator`, `Security Officer`, `User`, `Service Account` on VSA), `description`, `isTempPassword`, `isMfaEnabled`, `mfaSecretKey`, `isPasswordCrypted`, `vbrRoles` (VSA), `apiKeys[]` (`value`, `name`, `description`, `scopes`, `validForDays`; Host Administrator only). See `seed-vsa-static.json`. | `[]` |
+| Users | Array | Extra accounts in Veeam's native format: `name`, `password`, `role` (`Host Administrator`, `Security Officer`, `User`, `Service Account` on VSA), `description`, `isTempPassword`, `isMfaEnabled`, `mfaSecretKey`, `vbrRoles` (VSA), `apiKeys[]` (`value`, `name`, `description`, `scopes`, `validForDays`; Host Administrator only). See `seed-vsa-static.json`. | `[]` |
 | HighAvailability* / ExternalManagersInstallation* | Bool / Int | VSA only. Timeouts in seconds (external managers: 604800 max). | false / 3600 |
 | LicenseVBRTune / LicenseFile | Bool / String | VSA only. Embeds `license/<LicenseFile>` as `vbrLicense.licenseBase64`. | false / _(none)_ |
 
@@ -389,7 +401,7 @@ the script calls it directly.
 
 ### Network Security
 - **IP Validation (legacy mode)**: the script does **not** validate IPv4 format for `StaticIP`, `Subnet`, `Gateway` or `DNSServers`. Values are written to the kickstart `network` line as given. The only check is that `StaticIP`, `Subnet` and `Gateway` are non-blank when `UseDHCP=false`.
-- **IP Validation (seed mode)**: `StaticIP`, `Gateway` and each `DNSServers` entry must be dotted IPv4 addresses, `Subnet` a contiguous mask, the gateway inside the subnet, and `MacAddress` six hex pairs. These checks matter because Veeam falls back to DHCP without an error on an invalid `network-config`.
+- **IP Validation (seed mode)**: `StaticIP`, `Gateway` and each `DNSServers` entry must be dotted IPv4 addresses, `Subnet` a contiguous mask, the gateway inside the subnet, `MacAddress` six hex pairs, and `InterfaceName` at most 15 plain characters. These checks matter because Veeam falls back to DHCP without an error on an invalid `network-config`.
 - **DNS Configuration**: Support for multiple DNS servers (joined with `,`)
 
 ### Input restrictions enforced by `Test-ParameterSafety`

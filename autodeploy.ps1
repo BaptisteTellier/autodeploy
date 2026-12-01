@@ -286,7 +286,13 @@ Default: "install"
 
 .PARAMETER MacAddress
 Seed mode. MAC address of the adapter that gets the static IP (network-config matches
-adapters by MAC). Required when UseDHCP is false. Example: "00:50:56:00:00:01"
+adapters by MAC). When UseDHCP is false, set exactly one of MacAddress or InterfaceName.
+Example: "00:50:56:00:00:01"
+
+.PARAMETER InterfaceName
+Seed mode, experimental. Linux name of the adapter that gets the static IP, for when the
+MAC address is unknown (Hyper-V: eth0, VMware vmxnet3: ens192 or ens160). Outside Veeam's
+documented network-config format: if the console shows a DHCP address, use MacAddress.
 
 .PARAMETER NtpStrict
 Seed mode. false = continue the initial configuration if NTP setup or sync fails.
@@ -296,15 +302,8 @@ Default: $true
 Seed mode. true = veeamadmin must change the password at first login (no MFA key allowed).
 Default: $false
 
-.PARAMETER VeeamAdminIsPasswordCrypted
-Seed mode. true = VeeamAdminPassword is a crypt(3) hash; the password policy check is skipped.
-Default: $false
-
 .PARAMETER VeeamSoIsTempPassword
 Seed mode. Same as VeeamAdminIsTempPassword for veeamso. Default: $false
-
-.PARAMETER VeeamSoIsPasswordCrypted
-Seed mode. Same as VeeamAdminIsPasswordCrypted for veeamso. Default: $false
 
 .PARAMETER DomainAddress
 Seed mode, VSA only. Domain name or domain controller FQDN to join. Requires exactly one
@@ -323,8 +322,10 @@ Seed mode. Organizational unit for the computer account (optional).
 .PARAMETER Users
 Seed mode. Additional accounts, as an array in Veeam's native users[] format
 (name, password, role, description, isTempPassword, isMfaEnabled, mfaSecretKey,
-isPasswordCrypted, vbrRoles, apiKeys[]). Structural rules are checked by the script;
+vbrRoles, apiKeys[]). Structural rules are checked by the script;
 API key formats, scopes and vbrRoles values are checked by the appliance.
+Seed mode writes every account password (veeamadmin, veeamso, Users) as a SHA-512
+crypt hash: write cleartext passwords in the JSON, never hashes.
 Default: @()
 
 .EXAMPLE
@@ -488,11 +489,10 @@ $script:KeyClass = [ordered]@{
     SeedISO                             = 'Seed'
     InstallMode                         = 'Seed'
     MacAddress                          = 'Seed'
+    InterfaceName                       = 'Seed'
     NtpStrict                           = 'Seed'
     VeeamAdminIsTempPassword            = 'Seed'
-    VeeamAdminIsPasswordCrypted         = 'Seed'
     VeeamSoIsTempPassword               = 'Seed'
-    VeeamSoIsPasswordCrypted            = 'Seed'
     DomainAddress                       = 'Seed'
     DomainOneTimePassword               = 'Seed'
     DomainKerberosTicketBase64          = 'Seed'
@@ -559,11 +559,10 @@ function Set-DefaultParameter {
         SeedISO                     = ""
         InstallMode                 = "install"
         MacAddress                  = ""
+        InterfaceName               = ""
         NtpStrict                   = $true
         VeeamAdminIsTempPassword    = $false
-        VeeamAdminIsPasswordCrypted = $false
         VeeamSoIsTempPassword       = $false
-        VeeamSoIsPasswordCrypted    = $false
         DomainAddress               = ""
         DomainOneTimePassword       = ""
         DomainKerberosTicketBase64  = ""
@@ -2134,8 +2133,8 @@ function Invoke-VIAHR {
 # Boolean keys converted with ConvertTo-StrictBoolean in seed mode. The answer file
 # needs real JSON booleans; the legacy flow keeps the text values untouched.
 $script:SeedBooleanKeys = @(
-    'UseDHCP', 'VeeamAdminIsMfaEnabled', 'VeeamAdminIsTempPassword', 'VeeamAdminIsPasswordCrypted',
-    'VeeamSoIsEnabled', 'VeeamSoIsMfaEnabled', 'VeeamSoIsTempPassword', 'VeeamSoIsPasswordCrypted',
+    'UseDHCP', 'VeeamAdminIsMfaEnabled', 'VeeamAdminIsTempPassword',
+    'VeeamSoIsEnabled', 'VeeamSoIsMfaEnabled', 'VeeamSoIsTempPassword',
     'NtpRunSync', 'NtpStrict', 'HighAvailabilityEnabled', 'ExternalManagersInstallationEnabled',
     'LicenseVBRTune', 'VIASingleDisk'
 )
@@ -2162,6 +2161,7 @@ function Set-SeedModeDefault {
         Subnet                              = ""
         Gateway                             = ""
         MacAddress                          = ""
+        InterfaceName                       = ""
         DNSServers                          = @()
         NtpServer                           = @()
         InstallMode                         = "install"
@@ -2169,11 +2169,9 @@ function Set-SeedModeDefault {
         LicenseFile                         = ""
         VeeamAdminIsMfaEnabled              = $true
         VeeamAdminIsTempPassword            = $false
-        VeeamAdminIsPasswordCrypted         = $false
         VeeamSoIsEnabled                    = $true
         VeeamSoIsMfaEnabled                 = $true
         VeeamSoIsTempPassword               = $false
-        VeeamSoIsPasswordCrypted            = $false
         NtpRunSync                          = $false
         NtpStrict                           = $true
         HighAvailabilityEnabled             = $false
@@ -2248,6 +2246,79 @@ function Test-IPv4Address {
     return $parsed.AddressFamily -eq [System.Net.Sockets.AddressFamily]::InterNetwork
 }
 
+function ConvertTo-Sha512Crypt {
+    # SHA-512 crypt ("$6$"), the algorithm by Ulrich Drepper that glibc and libxcrypt
+    # use for /etc/shadow. Default 5000 rounds, so no "rounds=" field. The password is
+    # hashed as UTF-8, the bytes PAM checks at login. -Salt is only used by the tests:
+    # by default a random 16-character salt is drawn. Same output as
+    # "openssl passwd -6 -salt <salt> <password>".
+    param(
+        [Parameter(Mandatory)][string]$Password,
+        [string]$Salt
+    )
+    $itoa = './0123456789ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz'
+    if ([string]::IsNullOrEmpty($Salt)) {
+        $Salt = -join (1..16 | ForEach-Object { $itoa[[System.Security.Cryptography.RandomNumberGenerator]::GetInt32(64)] })
+    }
+    if ($Salt.Length -gt 16) { $Salt = $Salt.Substring(0, 16) }
+
+    $p = [System.Text.Encoding]::UTF8.GetBytes($Password)
+    $s = [System.Text.Encoding]::UTF8.GetBytes($Salt)
+    $ctx = [System.Security.Cryptography.IncrementalHash]::CreateHash([System.Security.Cryptography.HashAlgorithmName]::SHA512)
+    try {
+        # Digest B = H(password, salt, password)
+        $ctx.AppendData($p); $ctx.AppendData($s); $ctx.AppendData($p)
+        $b = $ctx.GetHashAndReset()
+
+        # Digest A = H(password, salt, B repeated to the password length, then one
+        # block per bit of the password length: B for a 1 bit, password for a 0 bit)
+        $ctx.AppendData($p); $ctx.AppendData($s)
+        for ($n = $p.Length; $n -gt 64; $n -= 64) { $ctx.AppendData($b) }
+        $ctx.AppendData($b, 0, $n)
+        for ($n = $p.Length; $n -gt 0; $n = $n -shr 1) {
+            if ($n -band 1) { $ctx.AppendData($b) } else { $ctx.AppendData($p) }
+        }
+        $a = $ctx.GetHashAndReset()
+
+        # P sequence: H(password repeated length times), cut to the password length
+        for ($i = 0; $i -lt $p.Length; $i++) { $ctx.AppendData($p) }
+        $dp = $ctx.GetHashAndReset()
+        $pSeq = [byte[]]::new($p.Length)
+        for ($i = 0; $i -lt $p.Length; $i++) { $pSeq[$i] = $dp[$i % 64] }
+
+        # S sequence: H(salt repeated 16 + A[0] times), cut to the salt length
+        for ($i = 0; $i -lt 16 + $a[0]; $i++) { $ctx.AppendData($s) }
+        $ds = $ctx.GetHashAndReset()
+        $sSeq = [byte[]]::new($s.Length)
+        for ($i = 0; $i -lt $s.Length; $i++) { $sSeq[$i] = $ds[$i % 64] }
+
+        # 5000 rounds
+        $c = $a
+        for ($r = 0; $r -lt 5000; $r++) {
+            if ($r -band 1) { $ctx.AppendData($pSeq) } else { $ctx.AppendData($c) }
+            if ($r % 3) { $ctx.AppendData($sSeq) }
+            if ($r % 7) { $ctx.AppendData($pSeq) }
+            if ($r -band 1) { $ctx.AppendData($c) } else { $ctx.AppendData($pSeq) }
+            $c = $ctx.GetHashAndReset()
+        }
+    }
+    finally { $ctx.Dispose() }
+
+    # crypt base64: bytes taken in this fixed order, 3 at a time, 6 bits per character
+    # (least significant first); the last byte gives 2 characters. 86 characters.
+    $order = @(0, 21, 42, 22, 43, 1, 44, 2, 23, 3, 24, 45, 25, 46, 4, 47, 5, 26, 6, 27, 48,
+               28, 49, 7, 50, 8, 29, 9, 30, 51, 31, 52, 10, 53, 11, 32, 12, 33, 54, 34, 55, 13,
+               56, 14, 35, 15, 36, 57, 37, 58, 16, 59, 17, 38, 18, 39, 60, 40, 61, 19, 62, 20, 41)
+    $sb = [System.Text.StringBuilder]::new()
+    for ($i = 0; $i -lt $order.Count; $i += 3) {
+        $w = ([int]$c[$order[$i]] -shl 16) -bor ([int]$c[$order[$i + 1]] -shl 8) -bor [int]$c[$order[$i + 2]]
+        for ($k = 0; $k -lt 4; $k++) { [void]$sb.Append($itoa[$w -band 0x3f]); $w = $w -shr 6 }
+    }
+    $w = [int]$c[63]
+    for ($k = 0; $k -lt 2; $k++) { [void]$sb.Append($itoa[$w -band 0x3f]); $w = $w -shr 6 }
+    return '$6$' + $Salt + '$' + $sb.ToString()
+}
+
 function Test-SeedPassword {
     # Veeam 13.2 password policy. Classes: upper A-Z, lower a-z, digit 0-9, special = anything else.
     param([Parameter(Mandatory)][string]$Key, [string]$Value)
@@ -2275,6 +2346,14 @@ function Test-SeedInput {
 
     $present = @($Config.PSObject.Properties.Name)
     $isVsa = $ApplianceType -eq 'VSA'
+
+    # 0. Removed keys: the script hashes every password itself. Failing (not just the
+    #    unknown-key warning) stops a hash written as the password from being hashed
+    #    again, which would lock the account.
+    $removed = @('VeeamAdminIsPasswordCrypted', 'VeeamSoIsPasswordCrypted') | Where-Object { $_ -in $present }
+    if (@($removed).Count -gt 0) {
+        throw "$($removed -join ', ') is not supported: write the password in cleartext, the script hashes every password itself."
+    }
 
     # 1. Required keys
     foreach ($name in 'VeeamAdminPassword', 'Hostname') {
@@ -2337,7 +2416,7 @@ function Test-SeedInput {
     # 7a. Seed mode defaults UseDHCP to true (legacy: false). A JSON that sets static
     #     network keys without UseDHCP is a migrated legacy file: fail instead of
     #     silently ignoring its static IP.
-    $staticKeys = @('StaticIP', 'Subnet', 'Gateway', 'MacAddress') | Where-Object { $_ -in $present }
+    $staticKeys = @('StaticIP', 'Subnet', 'Gateway', 'MacAddress', 'InterfaceName') | Where-Object { $_ -in $present }
     if ('UseDHCP' -notin $present -and @($staticKeys).Count -gt 0) {
         throw "UseDHCP is not set but $($staticKeys -join ', ') is present. Seed mode defaults to DHCP: set `"UseDHCP`": false to use the static IP, or `"UseDHCP`": true to ignore it."
     }
@@ -2345,10 +2424,18 @@ function Test-SeedInput {
     # 7. Static network. An invalid network-config makes the appliance fall back to DHCP
     #    WITHOUT an error, so these checks are the only place a typo can be caught.
     if (-not $UseDHCP) {
-        foreach ($name in 'StaticIP', 'Subnet', 'Gateway', 'MacAddress') {
+        foreach ($name in 'StaticIP', 'Subnet', 'Gateway') {
             if ([string]::IsNullOrWhiteSpace((Get-Variable -Name $name -Scope Script -ValueOnly))) {
                 throw "$name is required when UseDHCP is false."
             }
+        }
+        # The adapter that gets the static IP: by MAC (Veeam's documented format) or,
+        # experimental, by Linux interface name when the MAC is not known in advance.
+        $hasMac = -not [string]::IsNullOrWhiteSpace($MacAddress)
+        $hasName = -not [string]::IsNullOrWhiteSpace($InterfaceName)
+        if ($hasMac -and $hasName) { throw "Set MacAddress or InterfaceName, not both." }
+        if (-not $hasMac -and -not $hasName) {
+            throw "MacAddress (or, experimental, InterfaceName) is required when UseDHCP is false."
         }
         if (@($DNSServers).Count -eq 0) { throw "DNSServers needs at least one entry when UseDHCP is false." }
         foreach ($name in 'StaticIP', 'Gateway') {
@@ -2372,17 +2459,22 @@ function Test-SeedInput {
                 throw "StaticIP is the network or broadcast address of its subnet."
             }
         }
-        if ($MacAddress -notmatch '\A([0-9A-Fa-f]{2}:){5}[0-9A-Fa-f]{2}\z') {
+        if ($hasMac -and $MacAddress -notmatch '\A([0-9A-Fa-f]{2}:){5}[0-9A-Fa-f]{2}\z') {
             throw "MacAddress must be six hexadecimal pairs separated by ':' (for example 00:50:56:00:00:01)."
+        }
+        # Linux interface names: at most 15 characters (IFNAMSIZ). The name is also a YAML
+        # key in network-config, so only plain characters are allowed.
+        if ($hasName -and ($InterfaceName -isnot [string] -or $InterfaceName -notmatch '\A[A-Za-z0-9._-]{1,15}\z' -or $InterfaceName -in @('.', '..'))) {
+            throw "InterfaceName must be 1 to 15 characters: letters, digits, '.', '_' or '-' (for example eth0 or ens192)."
         }
     }
 
     # Accounts: veeamadmin, veeamso (when enabled), then each Users[] entry.
     $accounts = [System.Collections.Generic.List[object]]::new()
-    $accounts.Add(@{ Key = 'VeeamAdminPassword'; Password = $VeeamAdminPassword; Crypted = $VeeamAdminIsPasswordCrypted
+    $accounts.Add(@{ Key = 'VeeamAdminPassword'; Password = $VeeamAdminPassword
                      MfaKey = $VeeamAdminMfaSecretKey; MfaKeyName = 'VeeamAdminMfaSecretKey'; Temp = $VeeamAdminIsTempPassword })
     if ($VeeamSoIsEnabled) {
-        $accounts.Add(@{ Key = 'VeeamSoPassword'; Password = $VeeamSoPassword; Crypted = $VeeamSoIsPasswordCrypted
+        $accounts.Add(@{ Key = 'VeeamSoPassword'; Password = $VeeamSoPassword
                          MfaKey = $VeeamSoMfaSecretKey; MfaKeyName = 'VeeamSoMfaSecretKey'; Temp = $VeeamSoIsTempPassword })
     }
 
@@ -2397,7 +2489,10 @@ function Test-SeedInput {
         foreach ($req in 'name', 'password', 'role') {
             if ($req -notin $props -or [string]::IsNullOrWhiteSpace([string]$user.$req)) { throw "$at.$req is required." }
         }
-        foreach ($b in 'isTempPassword', 'isMfaEnabled', 'isPasswordCrypted') {
+        if ('isPasswordCrypted' -in $props) {
+            throw "$at.isPasswordCrypted is not accepted: write the password in cleartext, the script hashes every password itself."
+        }
+        foreach ($b in 'isTempPassword', 'isMfaEnabled') {
             if ($b -in $props -and $user.$b -isnot [bool]) { throw "$at.$b must be a JSON boolean (true/false)." }
         }
         if ($user.name -in @('veeamadmin', 'veeamso')) { throw "$at.name cannot be veeamadmin or veeamso." }
@@ -2433,20 +2528,24 @@ function Test-SeedInput {
             }
         }
         $accounts.Add(@{ Key = "$at.password"; Password = [string]$user.password
-                         Crypted = ('isPasswordCrypted' -in $props -and $user.isPasswordCrypted)
                          MfaKey = $(if ('mfaSecretKey' -in $props) { [string]$user.mfaSecretKey } else { '' })
                          MfaKeyName = "$at.mfaSecretKey"; Temp = $temp })
         $u++
     }
 
-    # 8. Passwords (skipped when the value is a crypt(3) hash) and 9. MFA secret keys
+    # 8. Passwords (checked in cleartext, hashed later by Get-AnswerFileObject) and 9. MFA secret keys
     $seen = @{}
     foreach ($acc in $accounts) {
         if ($acc.Temp -and [string]::IsNullOrEmpty($acc.Password)) {
             throw "$($acc.Key) is required when its isTempPassword is true (Veeam rule)."
         }
         if (-not [string]::IsNullOrEmpty($acc.Password)) {
-            if (-not $acc.Crypted) { Test-SeedPassword -Key $acc.Key -Value $acc.Password }
+            # A pasted crypt hash often passes the policy (long, every class) and would
+            # be hashed again, locking the account.
+            if ($acc.Password -match '\A\$(1|2[abxy]?|5|6|7|y|gy)\$') {
+                throw "$($acc.Key) looks like a crypt hash: write the cleartext password, the script hashes it."
+            }
+            Test-SeedPassword -Key $acc.Key -Value $acc.Password
             if ($seen.ContainsKey($acc.Password)) { throw "$($acc.Key) is the same as $($seen[$acc.Password]); Veeam requires different passwords." }
             $seen[$acc.Password] = $acc.Key
         }
@@ -2509,15 +2608,20 @@ function Get-AnswerFileObject {
         $answer.applianceRole = $role
     }
 
-    $admin = [ordered]@{ password = $VeeamAdminPassword; isPasswordCrypted = $VeeamAdminIsPasswordCrypted; isMfaEnabled = $VeeamAdminIsMfaEnabled }
+    # Every password is written as a SHA-512 crypt hash (isPasswordCrypted = true), so no
+    # account password is readable in the seed ISO. Test-SeedInput already checked the
+    # cleartext values against the Veeam policy.
+    $admin = [ordered]@{ password = (ConvertTo-Sha512Crypt -Password $VeeamAdminPassword); isPasswordCrypted = $true; isMfaEnabled = $VeeamAdminIsMfaEnabled }
     if (-not [string]::IsNullOrWhiteSpace($VeeamAdminMfaSecretKey)) { $admin.mfaSecretKey = $VeeamAdminMfaSecretKey.ToUpperInvariant() }
     $admin.isTempPassword = $VeeamAdminIsTempPassword
     $answer.veeamadmin = $admin
 
     if ($VeeamSoIsEnabled) {
         $so = [ordered]@{ isEnabled = $true }
-        if (-not [string]::IsNullOrWhiteSpace($VeeamSoPassword)) { $so.password = $VeeamSoPassword }
-        $so.isPasswordCrypted = $VeeamSoIsPasswordCrypted
+        if (-not [string]::IsNullOrWhiteSpace($VeeamSoPassword)) {
+            $so.password = ConvertTo-Sha512Crypt -Password $VeeamSoPassword
+            $so.isPasswordCrypted = $true
+        }
         $so.isMfaEnabled = $VeeamSoIsMfaEnabled
         if (-not [string]::IsNullOrWhiteSpace($VeeamSoMfaSecretKey)) { $so.mfaSecretKey = $VeeamSoMfaSecretKey.ToUpperInvariant() }
         $so.isTempPassword = $VeeamSoIsTempPassword
@@ -2540,12 +2644,19 @@ function Get-AnswerFileObject {
     }
 
     if (@($Users).Count -gt 0) {
-        foreach ($user in @($Users)) {
-            if ($user.PSObject.Properties['mfaSecretKey'] -and $user.mfaSecretKey -is [string]) {
-                $user.mfaSecretKey = $user.mfaSecretKey.ToUpperInvariant()
+        # Copies: the input objects keep the cleartext values the checks used.
+        $answer.users = @(foreach ($user in @($Users)) {
+            $copy = [ordered]@{}
+            foreach ($prop in $user.PSObject.Properties) {
+                $copy[$prop.Name] = $prop.Value
+                if ($prop.Name -eq 'password') { $copy.isPasswordCrypted = $true }
             }
-        }
-        $answer.users = @($Users)
+            $copy.password = ConvertTo-Sha512Crypt -Password ([string]$user.password)
+            if ($copy.Contains('mfaSecretKey') -and $copy.mfaSecretKey -is [string]) {
+                $copy.mfaSecretKey = $copy.mfaSecretKey.ToUpperInvariant()
+            }
+            $copy
+        })
     }
 
     if ($isVsa) {
@@ -2601,12 +2712,19 @@ function New-SeedFileSet {
 
     if (-not $UseDHCP) {
         $prefix = ConvertTo-PrefixLength -Mask $Subnet
+        # By MAC (Veeam's documented format), or by interface name (experimental). With a
+        # name, the ethernets key is the name too: renderers that ignore match.name
+        # (NetworkManager, sysconfig) use the key as the interface name.
+        $adapter = if (-not [string]::IsNullOrWhiteSpace($MacAddress)) {
+            @('  nic0:', '    match:', "      macaddress: `"$($MacAddress.ToLowerInvariant())`"")
+        } else {
+            # Quoted key: names such as 0, 1.5, true or null are not strings in plain YAML.
+            @("  `"$InterfaceName`":", '    match:', "      name: `"$InterfaceName`"")
+        }
         $files['network-config'] = @(
             'version: 2'
             'ethernets:'
-            '  nic0:'
-            '    match:'
-            "      macaddress: `"$($MacAddress.ToLowerInvariant())`""
+            $adapter
             "    addresses: [$StaticIP/$prefix]"
             '    routes:'
             '      - to: 0.0.0.0/0'
@@ -2637,8 +2755,13 @@ function Show-SeedSummary {
         Write-Host "Network        : DHCP" -ForegroundColor Green
     } else {
         $prefix = ConvertTo-PrefixLength -Mask $Subnet
-        Write-Host "Network        : $StaticIP/$prefix via $Gateway on MAC $($MacAddress.ToLowerInvariant())" -ForegroundColor Green
-        Write-Host "                 If the console shows a DHCP address instead, the MAC address did not match." -ForegroundColor Yellow
+        if (-not [string]::IsNullOrWhiteSpace($MacAddress)) {
+            Write-Host "Network        : $StaticIP/$prefix via $Gateway on MAC $($MacAddress.ToLowerInvariant())" -ForegroundColor Green
+            Write-Host "                 If the console shows a DHCP address instead, the MAC address did not match." -ForegroundColor Yellow
+        } else {
+            Write-Host "Network        : $StaticIP/$prefix via $Gateway on interface $InterfaceName (experimental, no MAC)" -ForegroundColor Green
+            Write-Host "                 If the console shows a DHCP address instead, the interface name did not match: set MacAddress." -ForegroundColor Yellow
+        }
     }
     Write-Host "Requires       : Veeam 13.2.0.193 or later (use LegacyISOPatch for older builds)" -ForegroundColor Yellow
     Write-Host ""
@@ -2659,7 +2782,7 @@ function Show-SeedSummary {
         Write-Host "     Every boot from the $installIso ISO while the seed is attached ERASES THE DISKS." -ForegroundColor Yellow
         Write-Host "  4. When the console shows the appliance address, detach the seed ISO and delete the file." -ForegroundColor Cyan
     }
-    Write-Host "The seed ISO contains cleartext secrets (passwords unless crypted, MFA keys, tokens). Delete it after use." -ForegroundColor Yellow
+    Write-Host "Passwords are stored as SHA-512 hashes. MFA keys, the recovery token, API keys, the domain one-time password or Kerberos ticket and the license stay in cleartext: delete the seed ISO after use." -ForegroundColor Yellow
     Write-Host "==================================================================================================" -ForegroundColor Green
 }
 
@@ -2686,6 +2809,7 @@ function Invoke-SeedISO {
             # Set-Content resolves relative paths against $PWD, the folder xorriso also uses.
             Set-Content -LiteralPath (Join-Path $staging $name) -Value $files[$name] -NoNewline -Encoding utf8NoBOM
         }
+        Write-Log "Passwords hashed (SHA-512 crypt)" 'Info'
         Write-Log "Seed files staged: $($files.Keys -join ', ')" 'Info'
 
         $xorrisoStarted = $true
@@ -2703,7 +2827,7 @@ function Invoke-SeedISO {
         if (Test-Path -LiteralPath $staging) {
             Remove-Item -LiteralPath $staging -Recurse -Force -ErrorAction SilentlyContinue
             if (Test-Path -LiteralPath $staging) {
-                Write-Log "Could not delete the staging folder $staging. It contains cleartext secrets: delete it manually." 'Warn'
+                Write-Log "Could not delete the staging folder $staging. It contains secrets (MFA keys, the recovery token, API keys, the domain one-time password or Kerberos ticket and the license): delete it manually." 'Warn'
             }
         }
         if (-not $succeeded -and $xorrisoStarted -and (Test-Path -LiteralPath $SeedISO)) {

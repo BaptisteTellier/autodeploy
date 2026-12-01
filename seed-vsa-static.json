@@ -13,14 +13,12 @@
   "DNSServers": ["192.168.10.53", "192.168.10.54"],
 
   "VeeamAdminPassword": "Ch@ng3M3-Adm1n-Pw",
-  "VeeamAdminIsPasswordCrypted": false,
   "VeeamAdminIsMfaEnabled": true,
   "VeeamAdminMfaSecretKey": "JVDECICTMVRXEZLU",
   "VeeamAdminIsTempPassword": false,
 
   "VeeamSoIsEnabled": true,
   "VeeamSoPassword": "Ch@ng3M3-S0-Pw-2",
-  "VeeamSoIsPasswordCrypted": false,
   "VeeamSoIsMfaEnabled": true,
   "VeeamSoMfaSecretKey": "KRSXG5CTMVRXEZLU",
   "VeeamSoIsTempPassword": false,
