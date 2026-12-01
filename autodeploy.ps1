@@ -12,13 +12,30 @@ Baptiste TELLIER
 .COPYRIGHT
 Copyright (c) 2025 Baptiste TELLIER
 
-.VERSION 2.9
+.VERSION 2.10
 
 .DESCRIPTION
-This PowerShell script provides automation for customizing Veeam Appliance ISO files to enable fully automated, unattended installations.
-Now supports two appliance types: VSA (Veeam Software Appliance) and VIA (Veeam Infrastructure Appliance).
+Automates unattended installation and initial configuration of Veeam appliances
+(VSA, VIA proxy, VIA iSCSI proxy, VIA hardened repository) from one JSON file.
 
-The script is designed to run in the same directory as the source ISO file and creates customized copies without complex path handling.
+TWO MODES (selected by the JSON key LegacyISOPatch):
+
+1. Seed ISO (default, LegacyISOPatch false or absent) -- Veeam 13.2.0.193 or later.
+   Builds a small cloud-init ISO (volume label "cidata") that is attached NEXT TO the
+   untouched Veeam ISO. It contains the Veeam autoinstall file, user-data (the Host
+   Management answer file), meta-data (hostname) and, for static IP, network-config.
+   The vendor ISO is never opened. Output: <Hostname>_seed.iso (key SeedISO).
+   Seed mode does NOT use the legacy defaults for secrets or network: VeeamAdminPassword
+   and Hostname are required, absent secrets are left out, UseDHCP defaults to true.
+
+2. Patched ISO (legacy, LegacyISOPatch = true) -- all builds.
+   Rewrites the kickstart and GRUB inside a copy of the Veeam ISO. Needed for builds
+   older than 13.2.0.193 and for features the answer file cannot express (keyboard,
+   timezone, /etc/hosts, Debug, VCSP, Node Exporter, syslog).
+
+A key that belongs to the other mode is rejected when present in the JSON.
+
+Legacy mode is designed to run in the same directory as the source ISO file and creates customized copies without complex path handling.
 
 Enhanced Features:
 - APPLIANCE TYPE SELECTION: Support for VSA, VIA, VIAiscsi, and VIAHR appliances with dedicated deployment workflows
@@ -35,7 +52,10 @@ Enhanced Features:
 The script uses xorriso for ISO manipulation. On macOS and Linux xorriso is called directly;
 on Windows it is invoked through WSL, which is where xorriso lives on that platform.
 
-official Veeam documentation: https://helpcenter.veeam.com/docs/vbr/userguide/deployment_linux_silent_deploy_configure.html?ver=13
+official Veeam documentation:
+  legacy : https://helpcenter.veeam.com/docs/vbr/userguide/deployment_linux_silent_deploy_install.html?ver=13
+  seed   : https://helpcenter.veeam.com/docs/vbr/userguide/deployment_linux_silent_deploy_cloud_init.html?ver=13
+  answers: https://helpcenter.veeam.com/docs/vbr/userguide/deployment_linux_silent_deploy_answer_file.html?ver=13
 
 .PARAMETER ApplianceType
 Specifies the type of Veeam appliance to customize. Valid values: "VSA", "VIA", "VIAiscsi", "VIAHR"
@@ -245,7 +265,67 @@ GRUB menu entry as the boot default, instead of the standard
 The script does NOT add any kernel flag itself -- it relies on that pre-existing menu
 entry (which already passes `inst.vsingledisk`, wiping all devices).
 Requires the source VIA ISO to ship the "Single-Disk Deployment" GRUB menu entry.
+Seed mode: written as is_singledisk in veeam-proxy-autoinstall.json.
 Default: $false
+
+##### Mode switch and seed-only keys (v2.10) #####
+
+.PARAMETER LegacyISOPatch
+false (default): build a cloud-init seed ISO. true: patch the Veeam ISO (legacy flow).
+JSON boolean or the exact string "true"/"false". Default: $false
+
+.PARAMETER SeedISO
+Seed mode. Output file name in the working directory (no folder). Must not exist yet.
+Default: "<Hostname>_seed.iso"
+
+.PARAMETER InstallMode
+Seed mode. "install" (wipe all disks and install), "reinstall" (reinstall the OS, keep
+the data disk; the machine must already run the same appliance) or "none" (no
+autoinstall file: configuration only, for OVA / Hyper-V template deployments).
+Default: "install"
+
+.PARAMETER MacAddress
+Seed mode. MAC address of the adapter that gets the static IP (network-config matches
+adapters by MAC). Required when UseDHCP is false. Example: "00:50:56:00:00:01"
+
+.PARAMETER NtpStrict
+Seed mode. false = continue the initial configuration if NTP setup or sync fails.
+Default: $true
+
+.PARAMETER VeeamAdminIsTempPassword
+Seed mode. true = veeamadmin must change the password at first login (no MFA key allowed).
+Default: $false
+
+.PARAMETER VeeamAdminIsPasswordCrypted
+Seed mode. true = VeeamAdminPassword is a crypt(3) hash; the password policy check is skipped.
+Default: $false
+
+.PARAMETER VeeamSoIsTempPassword
+Seed mode. Same as VeeamAdminIsTempPassword for veeamso. Default: $false
+
+.PARAMETER VeeamSoIsPasswordCrypted
+Seed mode. Same as VeeamAdminIsPasswordCrypted for veeamso. Default: $false
+
+.PARAMETER DomainAddress
+Seed mode, VSA only. Domain name or domain controller FQDN to join. Requires exactly one
+of DomainOneTimePassword or DomainKerberosTicketBase64 (no account credentials), and a
+Hostname of 15 characters or fewer.
+
+.PARAMETER DomainOneTimePassword
+Seed mode. One-time password of the pre-staged computer account.
+
+.PARAMETER DomainKerberosTicketBase64
+Seed mode. Base64-encoded MIT Kerberos credentials cache.
+
+.PARAMETER DomainComputerOU
+Seed mode. Organizational unit for the computer account (optional).
+
+.PARAMETER Users
+Seed mode. Additional accounts, as an array in Veeam's native users[] format
+(name, password, role, description, isTempPassword, isMfaEnabled, mfaSecretKey,
+isPasswordCrypted, vbrRoles, apiKeys[]). Structural rules are checked by the script;
+API key formats, scopes and vbrRoles values are checked by the appliance.
+Default: @()
 
 .EXAMPLE
 Run the script (JSON-only mode -- this is the only supported invocation):
@@ -255,9 +335,9 @@ Run the script (JSON-only mode -- this is the only supported invocation):
 File Name      : autodeploy.ps1
 Author         : Baptiste TELLIER
 Prerequisite   : PowerShell 7+ and xorriso (via WSL on Windows; native on macOS/Linux)
-Version        : 2.9
+Version        : 2.10
 Creation Date  : 24/09/2025
-Last Modified  : 26/11/2025
+Last Modified  : 01/12/2026
 
 REQUIREMENTS:
 - xorriso:
@@ -265,7 +345,8 @@ REQUIREMENTS:
     macOS        : brew update && brew install xorriso
     Ubuntu/Debian: sudo apt-get update && sudo apt-get install -y xorriso
     RHEL/Rocky   : sudo dnf install -y xorriso
-- Source ISO file must be in the same directory as this script
+- Legacy mode: source ISO file must be in the same directory as this script
+- Seed mode: no ISO needed; Veeam 13.2.0.193 or later on the appliance side
 - Optional: JSON configuration file for simplified parameter management
 - Optional: 'license' folder with .lic files for license automation
 - Optional: 'node_exporter' folder with binaries for monitoring deployment
@@ -281,7 +362,8 @@ The script is JSON-only. All parameters MUST come from the JSON config file (CLI
 Built-in defaults apply for any key omitted from the JSON. See example JSON file for the full schema.
 
 OUTPUT:
-- Customized ISO
+- Seed mode: <Hostname>_seed.iso (cidata) -- contains cleartext secrets, delete after use
+- Legacy mode: Customized ISO
 - grub.cfg (optional)
 - vbr-ks.cfg (optional)
 - ISO_Customization.log
@@ -349,22 +431,75 @@ function Import-JSONConfig {
     }
 }
 
-# WHY: list of all settings the script reads from script-scope.
-# Single source of truth -- used both by Set-DefaultParameter (defaults) and Update-ParametersFromJSON (overrides).
-$script:KnownParameters = @(
-    'ApplianceType', 'SourceISO', 'OutputISO', 'InPlace', 'CreateBackup',
-    'CleanupCFGFiles', 'CFGOnly', 'GrubTimeout', 'KeyboardLayout', 'Timezone',
-    'Hostname', 'UseDHCP', 'StaticIP', 'Subnet', 'Gateway', 'DNSServers', 'EnableIPv6',
-    'VeeamAdminPassword', 'VeeamAdminMfaSecretKey', 'VeeamAdminIsMfaEnabled',
-    'VeeamSoPassword', 'VeeamSoMfaSecretKey', 'VeeamSoIsMfaEnabled',
-    'VeeamSoRecoveryToken', 'VeeamSoIsEnabled', 'NtpServer', 'NtpRunSync',
-    'ExternalManagersInstallationEnabled', 'ExternalManagersInstallationTimeout',
-    'HighAvailabilityEnabled', 'HighAvailabilityTimeout',
-    'NodeExporter', 'NodeExporterTLSEnabled', 'LicenseVBRTune', 'LicenseFile', 'SyslogServer',
-    'VCSPConnection', 'VCSPUrl', 'VCSPLogin', 'VCSPPassword',
-    'Debug', 'VIASingleDisk',
-    'HostsEntries'
-)
+# WHY: every setting the script reads from script-scope, with the deployment mode it
+# belongs to. Single source of truth: $script:KnownParameters is derived from it, so a
+# key cannot be added without a class.
+#   Common -- used by both modes
+#   Legacy -- only the patched-ISO flow (LegacyISOPatch = true)
+#   Seed   -- only the cloud-init seed ISO flow (default)
+# A key of the other mode present in the JSON is an error (Test-ModeKeys), whatever its value.
+$script:KeyClass = [ordered]@{
+    ApplianceType                       = 'Common'
+    Hostname                            = 'Common'
+    UseDHCP                             = 'Common'
+    StaticIP                            = 'Common'
+    Subnet                              = 'Common'
+    Gateway                             = 'Common'
+    DNSServers                          = 'Common'
+    VeeamAdminPassword                  = 'Common'
+    VeeamAdminMfaSecretKey              = 'Common'
+    VeeamAdminIsMfaEnabled              = 'Common'
+    VeeamSoPassword                     = 'Common'
+    VeeamSoMfaSecretKey                 = 'Common'
+    VeeamSoIsMfaEnabled                 = 'Common'
+    VeeamSoRecoveryToken                = 'Common'
+    VeeamSoIsEnabled                    = 'Common'
+    NtpServer                           = 'Common'
+    NtpRunSync                          = 'Common'
+    ExternalManagersInstallationEnabled = 'Common'
+    ExternalManagersInstallationTimeout = 'Common'
+    HighAvailabilityEnabled             = 'Common'
+    HighAvailabilityTimeout             = 'Common'
+    LicenseVBRTune                      = 'Common'
+    LicenseFile                         = 'Common'
+    VIASingleDisk                       = 'Common'
+    LegacyISOPatch                      = 'Common'
+
+    SourceISO                           = 'Legacy'
+    OutputISO                           = 'Legacy'
+    InPlace                             = 'Legacy'
+    CreateBackup                        = 'Legacy'
+    CleanupCFGFiles                     = 'Legacy'
+    CFGOnly                             = 'Legacy'
+    GrubTimeout                         = 'Legacy'
+    KeyboardLayout                      = 'Legacy'
+    Timezone                            = 'Legacy'
+    HostsEntries                        = 'Legacy'
+    Debug                               = 'Legacy'
+    NodeExporter                        = 'Legacy'
+    NodeExporterTLSEnabled              = 'Legacy'
+    SyslogServer                        = 'Legacy'
+    VCSPConnection                      = 'Legacy'
+    VCSPUrl                             = 'Legacy'
+    VCSPLogin                           = 'Legacy'
+    VCSPPassword                        = 'Legacy'
+    EnableIPv6                          = 'Legacy'
+
+    SeedISO                             = 'Seed'
+    InstallMode                         = 'Seed'
+    MacAddress                          = 'Seed'
+    NtpStrict                           = 'Seed'
+    VeeamAdminIsTempPassword            = 'Seed'
+    VeeamAdminIsPasswordCrypted         = 'Seed'
+    VeeamSoIsTempPassword               = 'Seed'
+    VeeamSoIsPasswordCrypted            = 'Seed'
+    DomainAddress                       = 'Seed'
+    DomainOneTimePassword               = 'Seed'
+    DomainKerberosTicketBase64          = 'Seed'
+    DomainComputerOU                    = 'Seed'
+    Users                               = 'Seed'
+}
+$script:KnownParameters = @($script:KeyClass.Keys)
 
 function Set-DefaultParameter {
     # JSON-ONLY MODE: defaults are applied first, then JSON values override per-key.
@@ -415,6 +550,25 @@ function Set-DefaultParameter {
         # Extra lines appended to /etc/hosts on the appliance, in Linux hosts-file
         # syntax ("<ip> <name> [alias...]"). Empty = the file is left untouched.
         HostsEntries             = @()
+
+        # Mode switch: false (default) = cloud-init seed ISO, true = patch the vendor ISO.
+        LegacyISOPatch           = $false
+
+        # Seed-only keys. Set-SeedModeDefault replaces the defaults of absent keys in
+        # seed mode; the values here only exist so every known key has a variable.
+        SeedISO                     = ""
+        InstallMode                 = "install"
+        MacAddress                  = ""
+        NtpStrict                   = $true
+        VeeamAdminIsTempPassword    = $false
+        VeeamAdminIsPasswordCrypted = $false
+        VeeamSoIsTempPassword       = $false
+        VeeamSoIsPasswordCrypted    = $false
+        DomainAddress               = ""
+        DomainOneTimePassword       = ""
+        DomainKerberosTicketBase64  = ""
+        DomainComputerOU            = ""
+        Users                       = @()
     }
     foreach ($name in $defaults.Keys) {
         Set-Variable -Name $name -Value $defaults[$name] -Scope Script
@@ -466,6 +620,40 @@ function Update-ParametersFromJSON {
     Write-Log "Applied $parametersUpdated parameters from JSON configuration" 'Info'
 }
 
+function ConvertTo-StrictBoolean {
+    # The legacy samples and defaults store some booleans as the strings "true"/"false",
+    # and [bool]"false" is $true in PowerShell. This accepts a real boolean or exactly
+    # the lower-case strings "true"/"false", and rejects anything else by key name.
+    param(
+        [Parameter(Mandatory)][string]$Name,
+        [AllowNull()]$Value
+    )
+    if ($Value -is [bool]) { return $Value }
+    if ($Value -is [string]) {
+        if ($Value -ceq 'true')  { return $true }
+        if ($Value -ceq 'false') { return $false }
+    }
+    throw "$Name must be true or false (JSON boolean or the string `"true`"/`"false`")."
+}
+
+function Test-ModeKeys {
+    # Presence, not value, decides: a key of the other mode in the JSON fails even when
+    # it is false or empty, so a v2.9 file never switches mode without a message.
+    param([Parameter(Mandatory)][PSCustomObject]$Config)
+
+    $otherClass = if ($script:LegacyISOPatch -eq $true) { 'Seed' } else { 'Legacy' }
+    $offending = @($Config.PSObject.Properties.Name | Where-Object {
+        $script:KeyClass.Contains($_) -and $script:KeyClass[$_] -eq $otherClass
+    })
+    if ($offending.Count -eq 0) { return }
+
+    $list = $offending -join ', '
+    if ($otherClass -eq 'Legacy') {
+        throw "Seed mode (LegacyISOPatch false or absent) does not accept: $list. Set `"LegacyISOPatch`": true to keep the patched-ISO flow, or remove these keys."
+    }
+    throw "LegacyISOPatch is true, so these seed-only keys are not accepted: $list. Remove them or set LegacyISOPatch to false."
+}
+
 function Test-ParameterSafety {
     # A handful of JSON values are interpolated into the GENERATED kickstart's nested
     # shell / PowerShell command contexts. Characters that close those quote contexts --
@@ -488,7 +676,7 @@ function Test-ParameterSafety {
            Context = "a PowerShell command argument" }
 
         # Used as filenames in xorriso (cmd /c) and bash cp/chmod commands.
-        @{ Names = @('SourceISO', 'OutputISO', 'LicenseFile')
+        @{ Names = @('SourceISO', 'OutputISO', 'LicenseFile', 'SeedISO')
            Forbidden = [char[]]($q + $dq + $bt + $dl + ';&|<>' + $nl)
            Context = "a filename in a shell command" }
     )
@@ -590,6 +778,9 @@ function Get-XorrisoInstallHint {
 }
 
 function Test-Prerequisites {
+    # -Seed: seed mode never opens the vendor ISO, so SourceISO is not checked.
+    param([switch]$Seed)
+
     Write-Log "Testing prerequisites..." 'Info'
 
     if ($IsWindows) {
@@ -630,7 +821,7 @@ function Test-Prerequisites {
         Write-Log "xorriso is available at: $($xorrisoCmd.Source)" 'Info'
     }
 
-    if (-not (Test-Path $SourceISO)) {
+    if (-not $Seed -and -not (Test-Path $SourceISO)) {
         Write-Log "Source ISO not found in current directory: $SourceISO" 'Error'
         Write-Log "Please ensure the ISO file is in the same directory as this script" 'Error'
         return $false
@@ -1938,6 +2129,594 @@ function Invoke-VIAHR {
 
 #endregion
 
+#region Seed ISO Functions (cloud-init, default mode)
+
+# Boolean keys converted with ConvertTo-StrictBoolean in seed mode. The answer file
+# needs real JSON booleans; the legacy flow keeps the text values untouched.
+$script:SeedBooleanKeys = @(
+    'UseDHCP', 'VeeamAdminIsMfaEnabled', 'VeeamAdminIsTempPassword', 'VeeamAdminIsPasswordCrypted',
+    'VeeamSoIsEnabled', 'VeeamSoIsMfaEnabled', 'VeeamSoIsTempPassword', 'VeeamSoIsPasswordCrypted',
+    'NtpRunSync', 'NtpStrict', 'HighAvailabilityEnabled', 'ExternalManagersInstallationEnabled',
+    'LicenseVBRTune', 'VIASingleDisk'
+)
+
+function Set-SeedModeDefault {
+    # Seed mode never inherits the legacy defaults for secrets or network values:
+    # those include a published password, MFA key and recovery token, and a lab IP.
+    # Only keys ABSENT from the JSON are replaced.
+    param([Parameter(Mandatory)][PSCustomObject]$Config)
+
+    $seedDefaults = [ordered]@{
+        Hostname                            = ""
+        VeeamAdminPassword                  = ""
+        VeeamAdminMfaSecretKey              = ""
+        VeeamSoPassword                     = ""
+        VeeamSoMfaSecretKey                 = ""
+        VeeamSoRecoveryToken                = ""
+        DomainAddress                       = ""
+        DomainOneTimePassword               = ""
+        DomainKerberosTicketBase64          = ""
+        DomainComputerOU                    = ""
+        UseDHCP                             = $true
+        StaticIP                            = ""
+        Subnet                              = ""
+        Gateway                             = ""
+        MacAddress                          = ""
+        DNSServers                          = @()
+        NtpServer                           = @()
+        InstallMode                         = "install"
+        Users                               = @()
+        LicenseFile                         = ""
+        VeeamAdminIsMfaEnabled              = $true
+        VeeamAdminIsTempPassword            = $false
+        VeeamAdminIsPasswordCrypted         = $false
+        VeeamSoIsEnabled                    = $true
+        VeeamSoIsMfaEnabled                 = $true
+        VeeamSoIsTempPassword               = $false
+        VeeamSoIsPasswordCrypted            = $false
+        NtpRunSync                          = $false
+        NtpStrict                           = $true
+        HighAvailabilityEnabled             = $false
+        ExternalManagersInstallationEnabled = $false
+        LicenseVBRTune                      = $false
+        VIASingleDisk                       = $false
+        HighAvailabilityTimeout             = 3600
+        ExternalManagersInstallationTimeout = 3600
+    }
+    $present = @($Config.PSObject.Properties.Name)
+    foreach ($name in $seedDefaults.Keys) {
+        if ($name -notin $present) {
+            Set-Variable -Name $name -Value $seedDefaults[$name] -Scope Script
+        }
+    }
+    # Derived only from a well-formed hostname, so a bad Hostname is reported by its own
+    # check (Test-SeedInput) instead of as a bad SeedISO.
+    if ('SeedISO' -notin $present -and [string]$script:Hostname -match '\A[A-Za-z0-9-]{1,63}\z') {
+        $script:SeedISO = "$($script:Hostname)_seed.iso"
+    }
+
+    foreach ($name in $script:SeedBooleanKeys) {
+        $value = Get-Variable -Name $name -Scope Script -ValueOnly
+        Set-Variable -Name $name -Scope Script -Value (ConvertTo-StrictBoolean -Name $name -Value $value)
+    }
+
+    foreach ($name in 'HighAvailabilityTimeout', 'ExternalManagersInstallationTimeout') {
+        $value = Get-Variable -Name $name -Scope Script -ValueOnly
+        if ($value -is [string] -and $value -match '\A\d+\z') { $value = [int64]$value }
+        if (-not ($value -is [int] -or $value -is [int64] -or $value -is [long])) {
+            throw "$name must be a whole number of seconds."
+        }
+        Set-Variable -Name $name -Scope Script -Value ([int64]$value)
+    }
+
+    foreach ($name in 'DNSServers', 'NtpServer', 'Users') {
+        $value = Get-Variable -Name $name -Scope Script -ValueOnly
+        if ($null -eq $value) { $value = @() }
+        elseif ($value -isnot [array]) { $value = @($value) }
+        if ($name -ne 'Users') { $value = @($value | Where-Object { -not [string]::IsNullOrWhiteSpace([string]$_) }) }
+        Set-Variable -Name $name -Scope Script -Value $value
+    }
+
+    Write-Log "Seed-mode defaults applied" 'Info'
+}
+
+function ConvertTo-PrefixLength {
+    # 255.255.255.0 -> 24. A mask with a 0 bit followed by a 1 bit is rejected.
+    param([Parameter(Mandatory)][string]$Mask)
+
+    if ($Mask -notmatch '\A\d{1,3}(\.\d{1,3}){3}\z') { throw "Subnet must be a dotted mask such as 255.255.255.0." }
+    $bits = ''
+    foreach ($octet in $Mask.Split('.')) {
+        $n = [int]$octet
+        if ($n -gt 255) { throw "Subnet must be a dotted mask such as 255.255.255.0." }
+        $bits += [Convert]::ToString($n, 2).PadLeft(8, '0')
+    }
+    if ($bits -notmatch '\A1*0*\z') { throw "Subnet is not a contiguous mask (all 1 bits must come before the 0 bits)." }
+    $prefix = $bits.IndexOf('0') -lt 0 ? 32 : $bits.IndexOf('0')
+    if ($prefix -lt 1) { throw "Subnet 0.0.0.0 is not a usable mask." }
+    return $prefix
+}
+
+function Test-IPv4Address {
+    # [ipaddress]::TryParse alone accepts IPv6, short forms such as "10" (0.0.0.10) and
+    # leading zeros read as octal ("010" = 8). Octets: 0-255, no leading zero.
+    param([string]$Value)
+    $octet = '(25[0-5]|2[0-4]\d|1\d\d|[1-9]?\d)'
+    if ([string]::IsNullOrWhiteSpace($Value) -or $Value -notmatch "\A$octet(\.$octet){3}\z") { return $false }
+    $parsed = [ipaddress]::None
+    if (-not [ipaddress]::TryParse($Value, [ref]$parsed)) { return $false }
+    return $parsed.AddressFamily -eq [System.Net.Sockets.AddressFamily]::InterNetwork
+}
+
+function Test-SeedPassword {
+    # Veeam 13.2 password policy. Classes: upper A-Z, lower a-z, digit 0-9, special = anything else.
+    param([Parameter(Mandatory)][string]$Key, [string]$Value)
+
+    $rule = "Veeam password rule: at least 15 characters, one upper case, one lower case, one digit, one special character, no more than 4 consecutive characters of the same class"
+    if ($Value -match '[\x00-\x1F\x7F-\x9F]') { throw "$Key contains a control character, which would break the cloud-init user-data." }
+    if ($Value.Length -lt 15) { throw "$Key does not meet the $rule (too short)." }
+    if ($Value -cnotmatch '[A-Z]') { throw "$Key does not meet the $rule (no upper case)." }
+    if ($Value -cnotmatch '[a-z]') { throw "$Key does not meet the $rule (no lower case)." }
+    if ($Value -notmatch '[0-9]') { throw "$Key does not meet the $rule (no digit)." }
+    if ($Value -cnotmatch '[^A-Za-z0-9]') { throw "$Key does not meet the $rule (no special character)." }
+
+    $run = 0; $prev = ''
+    foreach ($ch in $Value.ToCharArray()) {
+        $class = if ($ch -cmatch '[A-Z]') { 'U' } elseif ($ch -cmatch '[a-z]') { 'L' } elseif ($ch -match '[0-9]') { 'D' } else { 'S' }
+        if ($class -eq $prev) { $run++ } else { $run = 1; $prev = $class }
+        if ($run -gt 4) { throw "$Key does not meet the $rule (more than 4 consecutive characters of the same class)." }
+    }
+}
+
+function Test-SeedInput {
+    # Pre-write checks for seed mode (see docs/designs/cloud-init-seed-iso.md, "Pre-write checks").
+    # Messages name the key and the rule, never the value.
+    param([Parameter(Mandatory)][PSCustomObject]$Config)
+
+    $present = @($Config.PSObject.Properties.Name)
+    $isVsa = $ApplianceType -eq 'VSA'
+
+    # 1. Required keys
+    foreach ($name in 'VeeamAdminPassword', 'Hostname') {
+        $value = Get-Variable -Name $name -Scope Script -ValueOnly
+        if ($name -notin $present -or [string]::IsNullOrWhiteSpace([string]$value)) {
+            throw "$name is required in seed mode."
+        }
+    }
+
+    # 2. ApplianceType rules
+    if ($isVsa -and $VIASingleDisk) {
+        throw "VIASingleDisk=true is only supported for ApplianceType='VIA', 'VIAiscsi', or 'VIAHR'. Current ApplianceType is 'VSA'."
+    }
+    if (-not $isVsa) {
+        $vsaOnly = [ordered]@{
+            HighAvailabilityEnabled             = $HighAvailabilityEnabled
+            ExternalManagersInstallationEnabled = $ExternalManagersInstallationEnabled
+            LicenseVBRTune                      = $LicenseVBRTune
+        }
+        foreach ($pair in $vsaOnly.GetEnumerator()) {
+            if ($pair.Value) { throw "$($pair.Key)=true is only supported for ApplianceType='VSA'. Current ApplianceType is '$ApplianceType'." }
+        }
+        if (-not [string]::IsNullOrWhiteSpace($DomainAddress)) {
+            throw "DomainAddress (domain join) is only supported for ApplianceType='VSA'. Current ApplianceType is '$ApplianceType'."
+        }
+    }
+
+    # 3. Licence file
+    if ($LicenseVBRTune) {
+        if ([string]::IsNullOrWhiteSpace($LicenseFile)) { throw "LicenseVBRTune=true requires LicenseFile." }
+        if ($LicenseFile -match '[\\/]' -or $LicenseFile -match '\.\.') {
+            throw "LicenseFile must be a plain file name inside the 'license' folder (no '/', '\' or '..')."
+        }
+        if (-not (Test-Path -LiteralPath (Join-Path 'license' $LicenseFile) -PathType Leaf)) {
+            throw "LicenseVBRTune=true but the licence file was not found in the 'license' folder (key LicenseFile)."
+        }
+    }
+
+    # 4. Hostname: RFC 1123 label; 15 characters with a domain join (NetBIOS limit)
+    if ($Hostname -notmatch '\A[A-Za-z0-9]([A-Za-z0-9-]{0,61}[A-Za-z0-9])?\z') {
+        throw "Hostname must be a single DNS label: letters, digits and hyphens, 1 to 63 characters, not starting or ending with a hyphen."
+    }
+    if (-not [string]::IsNullOrWhiteSpace($DomainAddress) -and $Hostname.Length -gt 15) {
+        throw "Hostname must be 15 characters or fewer when DomainAddress is set (Veeam domain join rule)."
+    }
+
+    # 5. SeedISO: plain file name in the working directory, not already present
+    if ($SeedISO -notmatch '\A[A-Za-z0-9._-]+\.iso\z' -or $SeedISO -match '\.\.') {
+        throw "SeedISO must be a plain file name ending in .iso (letters, digits, '.', '_', '-'), with no folder."
+    }
+    if (Test-Path -LiteralPath $SeedISO) {
+        throw "SeedISO '$SeedISO' already exists in the working directory. Delete it first (an old seed ISO contains cleartext secrets) or choose another SeedISO name."
+    }
+
+    # 6. InstallMode
+    if ($InstallMode -cnotin @('install', 'reinstall', 'none')) {
+        throw "InstallMode must be 'install', 'reinstall' or 'none'."
+    }
+
+    # 7a. Seed mode defaults UseDHCP to true (legacy: false). A JSON that sets static
+    #     network keys without UseDHCP is a migrated legacy file: fail instead of
+    #     silently ignoring its static IP.
+    $staticKeys = @('StaticIP', 'Subnet', 'Gateway', 'MacAddress') | Where-Object { $_ -in $present }
+    if ('UseDHCP' -notin $present -and @($staticKeys).Count -gt 0) {
+        throw "UseDHCP is not set but $($staticKeys -join ', ') is present. Seed mode defaults to DHCP: set `"UseDHCP`": false to use the static IP, or `"UseDHCP`": true to ignore it."
+    }
+
+    # 7. Static network. An invalid network-config makes the appliance fall back to DHCP
+    #    WITHOUT an error, so these checks are the only place a typo can be caught.
+    if (-not $UseDHCP) {
+        foreach ($name in 'StaticIP', 'Subnet', 'Gateway', 'MacAddress') {
+            if ([string]::IsNullOrWhiteSpace((Get-Variable -Name $name -Scope Script -ValueOnly))) {
+                throw "$name is required when UseDHCP is false."
+            }
+        }
+        if (@($DNSServers).Count -eq 0) { throw "DNSServers needs at least one entry when UseDHCP is false." }
+        foreach ($name in 'StaticIP', 'Gateway') {
+            if (-not (Test-IPv4Address (Get-Variable -Name $name -Scope Script -ValueOnly))) { throw "$name is not a valid IPv4 address." }
+        }
+        $i = 0
+        foreach ($dns in @($DNSServers)) {
+            if (-not (Test-IPv4Address ([string]$dns))) { throw "DNSServers[$i] is not a valid IPv4 address." }
+            $i++
+        }
+        $prefix = ConvertTo-PrefixLength -Mask $Subnet
+        $mask = [uint32]0; if ($prefix -gt 0) { $mask = [uint32]::MaxValue -shl (32 - $prefix) }
+        $toUInt = { param($ip) $b = ([ipaddress]$ip).GetAddressBytes(); [Array]::Reverse($b); [BitConverter]::ToUInt32($b, 0) }
+        if (((& $toUInt $StaticIP) -band $mask) -ne ((& $toUInt $Gateway) -band $mask)) {
+            throw "Gateway is not inside the StaticIP/Subnet network."
+        }
+        if ($StaticIP -eq $Gateway) { throw "Gateway must differ from StaticIP." }
+        if ($prefix -le 30) {
+            $hostBits = (& $toUInt $StaticIP) -band (-bnot $mask)
+            if ($hostBits -eq 0 -or $hostBits -eq ((-bnot $mask) -band [uint32]::MaxValue)) {
+                throw "StaticIP is the network or broadcast address of its subnet."
+            }
+        }
+        if ($MacAddress -notmatch '\A([0-9A-Fa-f]{2}:){5}[0-9A-Fa-f]{2}\z') {
+            throw "MacAddress must be six hexadecimal pairs separated by ':' (for example 00:50:56:00:00:01)."
+        }
+    }
+
+    # Accounts: veeamadmin, veeamso (when enabled), then each Users[] entry.
+    $accounts = [System.Collections.Generic.List[object]]::new()
+    $accounts.Add(@{ Key = 'VeeamAdminPassword'; Password = $VeeamAdminPassword; Crypted = $VeeamAdminIsPasswordCrypted
+                     MfaKey = $VeeamAdminMfaSecretKey; MfaKeyName = 'VeeamAdminMfaSecretKey'; Temp = $VeeamAdminIsTempPassword })
+    if ($VeeamSoIsEnabled) {
+        $accounts.Add(@{ Key = 'VeeamSoPassword'; Password = $VeeamSoPassword; Crypted = $VeeamSoIsPasswordCrypted
+                         MfaKey = $VeeamSoMfaSecretKey; MfaKeyName = 'VeeamSoMfaSecretKey'; Temp = $VeeamSoIsTempPassword })
+    }
+
+    # 14. Users[] structure (run before the password checks, which read these fields)
+    $userRoles = if ($isVsa) { @('Host Administrator', 'Security Officer', 'User', 'Service Account') } else { @('Host Administrator', 'Security Officer', 'User') }
+    $names = @()
+    $u = 0
+    foreach ($user in @($Users)) {
+        $at = "Users[$u]"
+        if ($user -isnot [System.Management.Automation.PSCustomObject]) { throw "$at must be an object." }
+        $props = @($user.PSObject.Properties.Name)
+        foreach ($req in 'name', 'password', 'role') {
+            if ($req -notin $props -or [string]::IsNullOrWhiteSpace([string]$user.$req)) { throw "$at.$req is required." }
+        }
+        foreach ($b in 'isTempPassword', 'isMfaEnabled', 'isPasswordCrypted') {
+            if ($b -in $props -and $user.$b -isnot [bool]) { throw "$at.$b must be a JSON boolean (true/false)." }
+        }
+        if ($user.name -in @('veeamadmin', 'veeamso')) { throw "$at.name cannot be veeamadmin or veeamso." }
+        if ($user.name -in $names) { throw "$at.name is used by another entry in Users." }
+        $names += $user.name
+        if ($user.role -cnotin $userRoles) { throw "$at.role must be one of: $($userRoles -join ', ') (for ApplianceType '$ApplianceType')." }
+        if ($user.role -eq 'Security Officer' -and -not $VeeamSoIsEnabled) { throw "$at.role 'Security Officer' requires VeeamSoIsEnabled=true." }
+        $mfaRole = $user.role -in @('Host Administrator', 'Security Officer')
+        if (-not $mfaRole -and ('isMfaEnabled' -in $props -or 'mfaSecretKey' -in $props)) {
+            throw "$at.isMfaEnabled and $at.mfaSecretKey are only allowed for the Host Administrator and Security Officer roles."
+        }
+        if ($user.role -eq 'Security Officer' -and 'isMfaEnabled' -in $props -and $user.isMfaEnabled -eq $false) {
+            throw "$at.isMfaEnabled cannot be false for a Security Officer."
+        }
+        # Users default to isTempPassword=true, which forbids an MFA secret key.
+        $temp = if ('isTempPassword' -in $props) { $user.isTempPassword } else { $user.role -ne 'Service Account' }
+        if ('vbrRoles' -in $props) {
+            if (-not $isVsa) { throw "$at.vbrRoles is only supported for ApplianceType='VSA'." }
+            if ($user.role -notin @('Host Administrator', 'User')) { throw "$at.vbrRoles is only allowed for the Host Administrator and User roles." }
+            if ($user.role -eq 'Host Administrator' -and @($user.vbrRoles | Where-Object { $_ -ne 'Backup Administrator' }).Count -gt 0) {
+                throw "$at.vbrRoles can only contain 'Backup Administrator' for a Host Administrator."
+            }
+        }
+        if ('apiKeys' -in $props) {
+            if ($user.role -ne 'Host Administrator') { throw "$at.apiKeys is only allowed for the Host Administrator role." }
+            $k = 0
+            foreach ($key in @($user.apiKeys)) {
+                if ($key -isnot [System.Management.Automation.PSCustomObject]) { throw "$at.apiKeys[$k] must be an object." }
+                foreach ($req in 'value', 'name', 'scopes', 'validForDays') {
+                    if ($req -notin @($key.PSObject.Properties.Name)) { throw "$at.apiKeys[$k].$req is required." }
+                }
+                $k++
+            }
+        }
+        $accounts.Add(@{ Key = "$at.password"; Password = [string]$user.password
+                         Crypted = ('isPasswordCrypted' -in $props -and $user.isPasswordCrypted)
+                         MfaKey = $(if ('mfaSecretKey' -in $props) { [string]$user.mfaSecretKey } else { '' })
+                         MfaKeyName = "$at.mfaSecretKey"; Temp = $temp })
+        $u++
+    }
+
+    # 8. Passwords (skipped when the value is a crypt(3) hash) and 9. MFA secret keys
+    $seen = @{}
+    foreach ($acc in $accounts) {
+        if ($acc.Temp -and [string]::IsNullOrEmpty($acc.Password)) {
+            throw "$($acc.Key) is required when its isTempPassword is true (Veeam rule)."
+        }
+        if (-not [string]::IsNullOrEmpty($acc.Password)) {
+            if (-not $acc.Crypted) { Test-SeedPassword -Key $acc.Key -Value $acc.Password }
+            if ($seen.ContainsKey($acc.Password)) { throw "$($acc.Key) is the same as $($seen[$acc.Password]); Veeam requires different passwords." }
+            $seen[$acc.Password] = $acc.Key
+        }
+        if (-not [string]::IsNullOrWhiteSpace($acc.MfaKey)) {
+            if ($acc.MfaKey -notmatch '\A[A-Za-z2-7]{16}\z') { throw "$($acc.MfaKeyName) must be 16 Base32 characters (A-Z, 2-7)." }
+            if ($acc.Temp) { throw "$($acc.MfaKeyName) cannot be used together with a temporary password (isTempPassword=true)." }
+        }
+    }
+
+    # 10. Recovery token
+    if ($VeeamSoIsEnabled -and -not [string]::IsNullOrWhiteSpace($VeeamSoRecoveryToken)) {
+        $g = [guid]::Empty
+        if (-not [guid]::TryParseExact($VeeamSoRecoveryToken, 'D', [ref]$g)) {
+            throw "VeeamSoRecoveryToken must be a GUID in 8-4-4-4-12 hexadecimal form without braces (New-Guid)."
+        }
+    }
+
+    # 11. Domain join: an address plus exactly one credential, never an account password
+    $otp = -not [string]::IsNullOrWhiteSpace($DomainOneTimePassword)
+    $krb = -not [string]::IsNullOrWhiteSpace($DomainKerberosTicketBase64)
+    if ([string]::IsNullOrWhiteSpace($DomainAddress)) {
+        if ($otp -or $krb -or -not [string]::IsNullOrWhiteSpace($DomainComputerOU)) {
+            throw "DomainOneTimePassword, DomainKerberosTicketBase64 and DomainComputerOU require DomainAddress."
+        }
+    } elseif ($otp -eq $krb) {
+        throw "DomainAddress needs exactly one of DomainOneTimePassword or DomainKerberosTicketBase64."
+    }
+
+    # 12. Timeouts
+    foreach ($name in 'HighAvailabilityTimeout', 'ExternalManagersInstallationTimeout') {
+        if ((Get-Variable -Name $name -Scope Script -ValueOnly) -le 0) { throw "$name must be a positive number of seconds." }
+    }
+    if ($ExternalManagersInstallationTimeout -gt 604800) { throw "ExternalManagersInstallationTimeout must be 604800 seconds (7 days) or less." }
+
+    # 13. Hardened repository without Security Officer: MFA is mandatory for administrators
+    if ($ApplianceType -eq 'VIAHR' -and -not $VeeamSoIsEnabled) {
+        if (-not $VeeamAdminIsMfaEnabled) { throw "VeeamAdminIsMfaEnabled must be true for ApplianceType 'VIAHR' when VeeamSoIsEnabled is false (Veeam rule)." }
+        $u = 0
+        foreach ($user in @($Users)) {
+            if ($user.role -eq 'Host Administrator' -and 'isMfaEnabled' -in @($user.PSObject.Properties.Name) -and $user.isMfaEnabled -eq $false) {
+                throw "Users[$u].isMfaEnabled must be true for ApplianceType 'VIAHR' when VeeamSoIsEnabled is false (Veeam rule)."
+            }
+            $u++
+        }
+    }
+
+    Write-Log "Seed input checks passed" 'Info'
+}
+
+function Get-AnswerFileObject {
+    # Builds the Veeam Host Management answer file (veeamhostmanager-init.cfg) as an
+    # ordered hashtable. Mirrors Get-VeeamHostConfigBlock on purpose: that legacy
+    # function writes text and must stay byte-identical, this one writes typed JSON.
+    $answer = [ordered]@{}
+    $isVsa = $ApplianceType -eq 'VSA'
+
+    if (-not $isVsa) {
+        $role = [ordered]@{ role = $(if ($ApplianceType -eq 'VIAHR') { 'veeam-lhr' } else { 'vbproxy' }) }
+        if ($ApplianceType -eq 'VIAiscsi') { $role.iSCSI = $true }
+        $answer.applianceRole = $role
+    }
+
+    $admin = [ordered]@{ password = $VeeamAdminPassword; isPasswordCrypted = $VeeamAdminIsPasswordCrypted; isMfaEnabled = $VeeamAdminIsMfaEnabled }
+    if (-not [string]::IsNullOrWhiteSpace($VeeamAdminMfaSecretKey)) { $admin.mfaSecretKey = $VeeamAdminMfaSecretKey.ToUpperInvariant() }
+    $admin.isTempPassword = $VeeamAdminIsTempPassword
+    $answer.veeamadmin = $admin
+
+    if ($VeeamSoIsEnabled) {
+        $so = [ordered]@{ isEnabled = $true }
+        if (-not [string]::IsNullOrWhiteSpace($VeeamSoPassword)) { $so.password = $VeeamSoPassword }
+        $so.isPasswordCrypted = $VeeamSoIsPasswordCrypted
+        $so.isMfaEnabled = $VeeamSoIsMfaEnabled
+        if (-not [string]::IsNullOrWhiteSpace($VeeamSoMfaSecretKey)) { $so.mfaSecretKey = $VeeamSoMfaSecretKey.ToUpperInvariant() }
+        $so.isTempPassword = $VeeamSoIsTempPassword
+        if (-not [string]::IsNullOrWhiteSpace($VeeamSoRecoveryToken)) { $so.recoveryToken = $VeeamSoRecoveryToken }
+        $answer.veeamso = $so
+    } else {
+        $answer.veeamso = [ordered]@{ isEnabled = $false }
+    }
+
+    if (@($NtpServer).Count -gt 0) {
+        $answer.ntp = [ordered]@{ servers = @($NtpServer); runSync = $NtpRunSync; strict = $NtpStrict }
+    }
+
+    if (-not [string]::IsNullOrWhiteSpace($DomainAddress)) {
+        $domain = [ordered]@{ address = $DomainAddress }
+        if (-not [string]::IsNullOrWhiteSpace($DomainOneTimePassword))      { $domain.oneTimePassword = $DomainOneTimePassword }
+        if (-not [string]::IsNullOrWhiteSpace($DomainKerberosTicketBase64)) { $domain.kerberosTicketBase64 = $DomainKerberosTicketBase64 }
+        if (-not [string]::IsNullOrWhiteSpace($DomainComputerOU))           { $domain.computerOU = $DomainComputerOU }
+        $answer.domain = $domain
+    }
+
+    if (@($Users).Count -gt 0) {
+        foreach ($user in @($Users)) {
+            if ($user.PSObject.Properties['mfaSecretKey'] -and $user.mfaSecretKey -is [string]) {
+                $user.mfaSecretKey = $user.mfaSecretKey.ToUpperInvariant()
+            }
+        }
+        $answer.users = @($Users)
+    }
+
+    if ($isVsa) {
+        $answer.highAvailability = [ordered]@{ enabled = $HighAvailabilityEnabled; timeout = $HighAvailabilityTimeout }
+        $answer.externalManagersInstallation = [ordered]@{ enabled = $ExternalManagersInstallationEnabled; timeout = $ExternalManagersInstallationTimeout }
+        if ($LicenseVBRTune) {
+            $bytes = [System.IO.File]::ReadAllBytes((Resolve-Path -LiteralPath (Join-Path 'license' $LicenseFile)).Path)
+            $answer.vbrLicense = [ordered]@{ licenseBase64 = [Convert]::ToBase64String($bytes) }
+        }
+    }
+
+    return $answer
+}
+
+function ConvertTo-LFJson {
+    # ConvertTo-Json emits the platform newline (CRLF on Windows); the seed files are LF.
+    param([Parameter(Mandatory)]$InputObject)
+    return (($InputObject | ConvertTo-Json -Depth 10) -replace "`r`n", "`n")
+}
+
+function New-SeedFileSet {
+    # Returns file name -> content (LF line endings) for the cidata seed ISO.
+    param([Parameter(Mandatory)][string]$Timestamp)
+
+    $files = [ordered]@{}
+
+    if ($InstallMode -ne 'none') {
+        if ($ApplianceType -eq 'VSA') {
+            $files['veeam-vbr-autoinstall.json'] = (ConvertTo-LFJson ([ordered]@{ install_mode = $InstallMode })) + "`n"
+        } else {
+            $files['veeam-proxy-autoinstall.json'] = (ConvertTo-LFJson ([ordered]@{ install_mode = $InstallMode; is_singledisk = $VIASingleDisk })) + "`n"
+        }
+    }
+
+    # The answer file goes inside a YAML literal block (|): YAML does not interpret
+    # quotes, '#', ':' or '$' there, so no escaping is needed. Every line is indented
+    # by 6 spaces, at least as deep as the block itself.
+    $answerJson = ConvertTo-LFJson (Get-AnswerFileObject)
+    $indented = ($answerJson -split "`n" | ForEach-Object { "      $_" }) -join "`n"
+    $files['user-data'] = @(
+        '#cloud-config'
+        'write_files:'
+        '  - path: /opt/veeam/hostmanager/veeamhostmanager-init.cfg'
+        "    permissions: '0600'"
+        '    content: |'
+        $indented
+    ) -join "`n"
+    $files['user-data'] += "`n"
+
+    # Single-quoted: a valid hostname such as 12345, true, off or 0x1F is not a string
+    # in plain YAML. Hostname cannot contain a quote (RFC 1123 check).
+    $files['meta-data'] = "instance-id: '$Hostname-$Timestamp'`nlocal-hostname: '$Hostname'`n"
+
+    if (-not $UseDHCP) {
+        $prefix = ConvertTo-PrefixLength -Mask $Subnet
+        $files['network-config'] = @(
+            'version: 2'
+            'ethernets:'
+            '  nic0:'
+            '    match:'
+            "      macaddress: `"$($MacAddress.ToLowerInvariant())`""
+            "    addresses: [$StaticIP/$prefix]"
+            '    routes:'
+            '      - to: 0.0.0.0/0'
+            "        via: $Gateway"
+            '    nameservers:'
+            "      addresses: [$((@($DNSServers)) -join ', ')]"
+        ) -join "`n"
+        $files['network-config'] += "`n"
+    }
+
+    return $files
+}
+
+function Show-SeedSummary {
+    param(
+        [Parameter(Mandatory)][string]$SeedPath,
+        [Parameter(Mandatory)][string[]]$FileNames
+    )
+    $installIso = if ($ApplianceType -eq 'VSA') { 'Veeam Software Appliance' } else { 'Veeam Infrastructure Appliance' }
+
+    Write-Host "`n==================================================================================================" -ForegroundColor Green
+    Write-Host "                                     SEED ISO CREATED" -ForegroundColor Green
+    Write-Host "==================================================================================================" -ForegroundColor Green
+    Write-Host "Seed ISO       : $SeedPath (volume label cidata)" -ForegroundColor Green
+    Write-Host "Appliance Type : $ApplianceType" -ForegroundColor Green
+    Write-Host "Files          : $($FileNames -join ', ')" -ForegroundColor Green
+    if ($UseDHCP) {
+        Write-Host "Network        : DHCP" -ForegroundColor Green
+    } else {
+        $prefix = ConvertTo-PrefixLength -Mask $Subnet
+        Write-Host "Network        : $StaticIP/$prefix via $Gateway on MAC $($MacAddress.ToLowerInvariant())" -ForegroundColor Green
+        Write-Host "                 If the console shows a DHCP address instead, the MAC address did not match." -ForegroundColor Yellow
+    }
+    Write-Host "Requires       : Veeam 13.2.0.193 or later (use LegacyISOPatch for older builds)" -ForegroundColor Yellow
+    Write-Host ""
+    Write-Host "Deployment steps:" -ForegroundColor Cyan
+    if ($InstallMode -eq 'none') {
+        Write-Host "  1. Attach the seed ISO to the already installed appliance and boot it from its system disk." -ForegroundColor Cyan
+        Write-Host "  2. When the console shows the appliance address, detach the seed ISO and delete the file." -ForegroundColor Cyan
+    } elseif ($InstallMode -eq 'reinstall') {
+        Write-Host "  1. Attach the $installIso ISO and this seed ISO to two CD/DVD drives." -ForegroundColor Cyan
+        Write-Host "  2. Boot ONCE from the $installIso ISO (the disk already holds an appliance): the installer reinstalls without prompts." -ForegroundColor Cyan
+        Write-Host "  3. After the reinstall, detach the $installIso ISO (keep the seed) and boot from the system disk." -ForegroundColor Cyan
+        Write-Host "     Every boot from the $installIso ISO while the seed is attached reinstalls the appliance again." -ForegroundColor Yellow
+        Write-Host "  4. When the console shows the appliance address, detach the seed ISO and delete the file." -ForegroundColor Cyan
+    } else {
+        Write-Host "  1. Attach the $installIso ISO and this seed ISO to two CD/DVD drives. Boot order: disk first." -ForegroundColor Cyan
+        Write-Host "  2. Boot: the installer reads the autoinstall file and installs without prompts." -ForegroundColor Cyan
+        Write-Host "  3. After the install, detach the $installIso ISO (keep the seed) and boot from the system disk." -ForegroundColor Cyan
+        Write-Host "     Every boot from the $installIso ISO while the seed is attached ERASES THE DISKS." -ForegroundColor Yellow
+        Write-Host "  4. When the console shows the appliance address, detach the seed ISO and delete the file." -ForegroundColor Cyan
+    }
+    Write-Host "The seed ISO contains cleartext secrets (passwords unless crypted, MFA keys, tokens). Delete it after use." -ForegroundColor Yellow
+    Write-Host "==================================================================================================" -ForegroundColor Green
+}
+
+function Invoke-SeedISO {
+    param([Parameter(Mandatory)][PSCustomObject]$Config)
+
+    Write-Log "=================================================================================================="
+    Write-Log "                         SEED ISO WORKFLOW - CLOUD-INIT ($ApplianceType)"
+    Write-Log "=================================================================================================="
+
+    if (-not (Test-Prerequisites -Seed)) {
+        throw "Prerequisites check failed. Please resolve the issues above."
+    }
+    Test-SeedInput -Config $Config
+
+    $timestamp = Get-Date -Format 'yyyyMMddHHmmss'
+    $staging = ".seed-$Hostname-$timestamp"
+    $xorrisoStarted = $false
+    $succeeded = $false
+    try {
+        $files = New-SeedFileSet -Timestamp $timestamp
+        New-Item -ItemType Directory -Path $staging | Out-Null
+        foreach ($name in $files.Keys) {
+            # Set-Content resolves relative paths against $PWD, the folder xorriso also uses.
+            Set-Content -LiteralPath (Join-Path $staging $name) -Value $files[$name] -NoNewline -Encoding utf8NoBOM
+        }
+        Write-Log "Seed files staged: $($files.Keys -join ', ')" 'Info'
+
+        $xorrisoStarted = $true
+        # The staging folder is the single path argument, so its files land at the ISO root.
+        $cmdArgs = @('-as', 'mkisofs', '-output', $SeedISO, '-volid', 'cidata', '-joliet', '-rock', $staging)
+        if (-not (Invoke-Xorriso -Arguments $cmdArgs -Description "Build cidata seed ISO")) {
+            throw "Failed to build the seed ISO with xorriso."
+        }
+        if (-not (Test-Path -LiteralPath $SeedISO)) {
+            throw "xorriso reported success but $SeedISO was not created."
+        }
+        $succeeded = $true
+    }
+    finally {
+        if (Test-Path -LiteralPath $staging) {
+            Remove-Item -LiteralPath $staging -Recurse -Force -ErrorAction SilentlyContinue
+            if (Test-Path -LiteralPath $staging) {
+                Write-Log "Could not delete the staging folder $staging. It contains cleartext secrets: delete it manually." 'Warn'
+            }
+        }
+        if (-not $succeeded -and $xorrisoStarted -and (Test-Path -LiteralPath $SeedISO)) {
+            # Cannot be an older file: Test-SeedInput refuses an existing SeedISO.
+            Remove-Item -LiteralPath $SeedISO -Force -ErrorAction SilentlyContinue
+        }
+    }
+
+    Show-SeedSummary -SeedPath (Resolve-Path -LiteralPath $SeedISO).Path -FileNames @($files.Keys)
+}
+
+#endregion
+
 #region Main Script Entry Point
 
 try {
@@ -1945,13 +2724,20 @@ try {
     Start-Transcript -Path $logFile -Append
 
     Write-Log "=================================================================================================="
-    Write-Log "Veeam ISO Customization Script - Version 2.9"
+    Write-Log "Veeam ISO Customization Script - Version 2.10"
     Write-Log "=================================================================================================="
 
     # JSON-ONLY MODE: defaults first, JSON wins for any key it defines.
     Set-DefaultParameter
     $jsonConfig = Import-JSONConfig -ConfigFilePath $ConfigFile
     Update-ParametersFromJSON -Config $jsonConfig
+    $script:LegacyISOPatch = ConvertTo-StrictBoolean -Name 'LegacyISOPatch' -Value $LegacyISOPatch
+    # Before Test-ParameterSafety: a seed JSON that still carries SourceISO gets the
+    # mode message, not a character error on SourceISO.
+    Test-ModeKeys -Config $jsonConfig
+    if (-not $script:LegacyISOPatch) {
+        Set-SeedModeDefault -Config $jsonConfig
+    }
     Test-ParameterSafety
     Test-HostsEntryShape
     Write-Log "Configuration loaded from JSON file: $ConfigFile" 'Info'
@@ -1968,6 +2754,13 @@ try {
     # calls Invoke-Xorriso. Every appliance type passes through here.
     Resolve-XorrisoInvoker
 
+    if (-not $script:LegacyISOPatch) {
+        Invoke-SeedISO -Config $jsonConfig
+        Write-Log "Script execution completed successfully" 'Info'
+        return
+    }
+
+    Write-Log "LegacyISOPatch=true: patched-ISO flow" 'Info'
     switch ($ApplianceType) {
         "VSA" {
             Write-Log "Invoking VSA (Veeam Software Appliance) workflow..." 'Info'
@@ -2004,7 +2797,12 @@ try {
     Write-Host "Check log file: $logFile" -ForegroundColor Red
     Write-Host "==================================================================================================" -ForegroundColor Red
 
-    Remove-TempCfgFile
+    # Type-strict ("true" -eq $true is also true): if the run failed before LegacyISOPatch was converted it may still
+    # hold a string, and in seed mode this would delete a grub.cfg left by an earlier
+    # legacy CFGOnly run in the same folder.
+    if ($script:LegacyISOPatch -is [bool] -and $script:LegacyISOPatch) {
+        Remove-TempCfgFile
+    }
 
     if ($isoInfo -and -not $isoInfo.IsInPlace -and (Test-Path $isoInfo.TargetISO -ErrorAction SilentlyContinue)) {
         Write-Log "Cleaning up failed working copy" 'Info'

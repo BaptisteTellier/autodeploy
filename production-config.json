@@ -1,4 +1,5 @@
 {
+  "LegacyISOPatch": true,
   "SourceISO": "VeeamSoftwareAppliance_13.0.1.180_20251101.iso",
   "OutputISO": "",
   "ApplianceType": "VSA",

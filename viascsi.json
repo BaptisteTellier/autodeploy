@@ -1,4 +1,5 @@
 {
+  "LegacyISOPatch": true,
   "SourceISO": "VeeamInfrastructureAppliance_13.0.1.180_20251101.iso",
   "OutputISO": "VIA_iSCSI_13.0.1.180_20251101.iso",
   "ApplianceType": "VIAiscsi",
