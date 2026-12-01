@@ -39,3 +39,13 @@
 *.swp
 .DS_Store
 Thumbs.db
+
+# ─────────────────────────────────────────────────────────────────────────────
+# EGM contract files — local agent documentation, never published
+# ─────────────────────────────────────────────────────────────────────────────
+EGM.md
+/design_draft.md
+/docs/designs/
+/egm-context/
+/*_report.md
+/goldfish_review_report.md

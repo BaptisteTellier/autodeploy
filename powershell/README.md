@@ -23,7 +23,11 @@ This project provides three integrated PowerShell scripts that automate the enti
 
 Install required modules
 
-`Install-Module -Name Hyper-V -Force`
+The Hyper-V module is a Windows feature and is not published on the PowerShell Gallery (`Install-Module -Name Hyper-V` does not work). Enable it with:
+
+`Enable-WindowsOptionalFeature -Online -FeatureName Microsoft-Hyper-V-Management-PowerShell` (client) or `Install-WindowsFeature -Name Hyper-V-PowerShell` (Server)
+
+`Install-VeeamInfra.ps1` does not need a gallery module either. It loads `Veeam.Backup.PowerShell.dll` from the local VBR console install (`C:\Program Files\Veeam\Backup and Replication\Console\`), so the Veeam B&R Console must be installed on the machine that runs it.
 
 ## 🚀 Quick Start
 
@@ -33,6 +37,8 @@ Install required modules
 
 `.\Create-ISO.ps1`
 
+> Create-ISO.ps1 calls `.\autodeploy.ps1` and `.\<name>.json` relative to the **current directory**, and `autodeploy.ps1` lives at the repo root. Run it from a folder that contains `autodeploy.ps1`, the three JSON files and the source ISOs. For example, copy `powershell\*.json` and `powershell\Create-ISO.ps1` next to `autodeploy.ps1` (the repo root has no `dhcp.json`).
+
 - Step 2: Add ISO to VMs (already existing VMs), change boot order to DVD-ROM and starts Hyper-V VMs
 
 `.\AutoProvisionning.ps1`
@@ -40,8 +46,8 @@ Install required modules
 - Step 3: Configure Veeam infrastructure - Once VMs are booted, run this script to add them together
 
 ```
-    $cred = Get-Credential
-    .\Install-VeeamInfra.ps1 -VbrServer "192.168.1.168" -Credential $cred `
+    # No -Credential parameter exists: pass -VbrUsername/-VbrPassword, or omit them to be prompted
+    .\Install-VeeamInfra.ps1 -VbrServer "192.168.1.168" `
         -ProxyIP "192.168.1.141" -RepositoryIP "192.168.1.122" `
         -RepositoryName "HardenedRepo-122" -ImmutabilityPeriod 30 `
         -LicenseFilePath "K:\autodeploy vsa\test\license\Veeam-100instances-entplus-monitoring-nfr.lic"
@@ -77,16 +83,16 @@ Each JSON file should contain appliance-specific settings :  **See main project*
 
 #### Output
 
-- Creates ISO files in the configured output directory
+- Creates ISO files as named by each JSON's `OutputISO`
 - Displays progress for each configuration file
-- Reports success/failure status for each ISO creation
+- Prints a red warning when an ISO creation fails (based on `$LASTEXITCODE`)
 
 #### Error Handling
 
 If a configuration file fails, the script:
 - Displays a warning with the exit code
 - Continues processing remaining configurations
-- Returns overall status at completion
+- Does not print an overall summary or set an exit code of its own
 
 ---
 
@@ -113,7 +119,7 @@ Mounts ISOs to Hyper-V VMs and boots them from DVD for automated deployment and 
 |-----------|------|----------|-------------|
 | `ConfigFile` | String | No | Path to CSV file with VM configurations |
 | `ISOBasePath` | String | No | Base directory for ISO files (for relative paths) |
-| `TranscriptPath` | String | No | Path for transcript logging (default: `.\Logs`) |
+| `TranscriptPath` | String | No | Path for transcript logging (default: `Logs` folder next to the script, `$PSScriptRoot\Logs`) |
 
 #### Usage Examples
 
@@ -128,7 +134,7 @@ Load VMs from CSV file
 
 #### CSV Configuration Format
 
-Create a `vm-config.csv` file with the following structure : **see hyperv-config.csv**
+Create a CSV file with the columns `Name,ISOPath`: **see hyperv-config.csv** (the shipped sample has 3 rows: VBRv13DHCP, VIAPROXY, VeeamJEOSVHR13).
 
 
 #### Default VM Configurations
@@ -210,7 +216,7 @@ Connects to a VBR server, applies a license, and registers Linux infrastructure 
 | `RetryInterval` | Int | No | `120` | Seconds between connection retries |
 | `Timeout` | Int | No | `2700` | Total connection timeout (seconds) |
 | `ProxyMaxTasks` | Int | No | `4` | Max concurrent tasks for proxy (1-32) |
-| `TranscriptPath` | String | No | `.\Logs` | Path for transcript logging |
+| `TranscriptPath` | String | No | `$PSScriptRoot\Logs` | Path for transcript logging |
 
 #### Usage Examples
 
@@ -330,23 +336,14 @@ Backup Repositories: 1
 
 #### Exit Codes
 
-- `0` - Deployment successful
-- `1` - Critical failure (connection timeout, missing prerequisites)
+- `0` - Deployment finished, or nothing to add (no `ProxyIP`/`RepositoryIP`)
+- `1` - Critical failure: the Veeam PowerShell module could not load, or the VBR connection timed out
+- Failures while adding the proxy or repository (including a missing `RepositoryName`) are only logged as warnings and do **not** change the exit code.
 
 #### Logging
 
 Full transcript logs saved to:
-`.\Logs\VeeamDeploy_YYYYMMDD_HHMMSS.log`
-
-#### Exit Codes
-
-- `0` - Deployment successful
-- `1` - Critical failure (connection timeout, missing prerequisites)
-
-#### Logging
-
-Full transcript logs saved to:
-
+`<TranscriptPath>\VeeamDeploy_YYYYMMDD_HHMMSS.log` (default `<script folder>\Logs\`)
 
 ---
 
@@ -382,17 +379,18 @@ Required ports for Veeam infrastructure:
 
 ## 📁 Project Structure
 ```
-veeam-autodeploy/
-├── Create-ISO.ps1 # ISO generation wrapper
-├── AutoProvisionning.ps1 # Hyper-V VM provisioning
-├── Install-VeeamInfra.ps1 # Veeam infrastructure configuration
-├── configs/
-│ ├── viaproxy.json # Proxy appliance config
-│ ├── dhcp.json # VBR DHCP config
-│ ├── vhr.json # Repository config
-│ └── vm-config.csv # VM provisioning config
-├── Logs/ # Transcript logs (auto-created)
-└── README.md # This file
+autodeploy/
+├── autodeploy.ps1 # ISO builder called by Create-ISO.ps1
+└── powershell/
+  ├── Create-ISO.ps1 # ISO generation wrapper
+  ├── AutoProvisionning.ps1 # Hyper-V VM provisioning
+  ├── Install-VeeamInfra.ps1 # Veeam infrastructure configuration
+  ├── viaproxy.json # Proxy appliance config (ApplianceType VIA)
+  ├── dhcp.json # VBR DHCP config (ApplianceType VSA)
+  ├── vhr.json # Repository config (ApplianceType VIAHR)
+  ├── hyperv-config.csv # VM provisioning config (Name,ISOPath)
+  ├── Logs/ # Transcript logs (auto-created next to the scripts)
+  └── README.md # This file
 ```
 
 ---

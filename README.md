@@ -299,9 +299,16 @@ the script calls it directly.
 - The SO account provides service-level access separate from the administrative account for improved security separation
 
 ### Network Security
-- **IP Validation**: Comprehensive IPv4 address format validation using regex patterns
-- **DNS Configuration**: Support for multiple DNS servers with individual validation
-- **Static Configuration**: Complete network parameter validation for enterprise deployments
+- **IP Validation**: the script does **not** validate IPv4 format for `StaticIP`, `Subnet`, `Gateway` or `DNSServers`. Values are written to the kickstart `network` line as given. The only check is that `StaticIP`, `Subnet` and `Gateway` are non-blank when `UseDHCP=false`.
+- **DNS Configuration**: Support for multiple DNS servers (joined with `,`)
+
+### Input restrictions enforced by `Test-ParameterSafety`
+Values are spliced into bash and xorriso arguments, so the script refuses (throws on) these characters:
+- `VCSPUrl`, `VCSPLogin`, `VCSPPassword`: no `'` `"` `` ` `` `$`, CR or LF
+- `SourceISO`, `OutputISO`, `LicenseFile`: no `'` `"` `` ` `` `$` `;` `&` `|` `<` `>`, CR or LF
+- `HostsEntries` elements: no CR/LF, and no element equal to `EOF`
+- `VeeamAdminPassword` is not restricted (it is written inside a quoted heredoc)
+- Password complexity, Base32 MFA keys, the GUID recovery token format and the 15-character hostname limit are **not** checked by the script: the appliance enforces them at install time.
 
 ### File Security
 - **Transcript Logging**: Comprehensive logging with timestamp and severity levels
@@ -368,18 +375,21 @@ Notes:
 ### VBR Tunning
 - **License Installation**: Automated license deployment and activation
 - **Run custom script** : Exemple PS script : install lic and add Syslog Server
-- If syslog parameters is empty, Add-VBRSyslogServer is not added
+- If syslog parameters is empty, Set-VBRServerSyslog is not added
 
-Current Exemple in the script is : 
+Current Exemple in the script is (`function Get-CustomVBRBlock`) : 
 ```
-$CustomVBRBlock = @(
-    "# Custom VBR config",
+$block = @(
+    "echo 'Applying license file...'",
     "pwsh -Command '",
     "Import-Module /opt/veeam/powershell/Veeam.Backup.PowerShell/Veeam.Backup.PowerShell.psd1",
-    "Install-VBRLicense -Path /etc/veeam/license/$LicenseFile",
-    "Add-VBRSyslogServer -ServerHost '$SyslogServer' -Port 514 -Protocol Udp",
-    "'"
+    "Install-VBRLicense -Path /etc/veeam/license/$LicenseFile"
 )
+if ($SyslogServer) {
+    $block += "Set-VBRServerSyslog -SyslogServer '$SyslogServer' -SyslogPort 514 -Protocol UDP"
+}
+$block += "'"
+$block += "echo 'License file applied successfully'"
 ```
 
 ### VCSP Connection (RTM_13.0.1.180_20251101 and above)
