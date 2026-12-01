@@ -1,0 +1,13 @@
+{
+  "ApplianceType": "VIAHR",
+  "Hostname": "vhr01",
+  "VeeamAdminPassword": "Ch@ng3M3-Adm1n-Pw",
+  "VeeamAdminIsMfaEnabled": true,
+  "VeeamAdminMfaSecretKey": "JVDECICTMVRXEZLU",
+  "VeeamSoIsEnabled": true,
+  "VeeamSoPassword": "Ch@ng3M3-S0-Pw-2",
+  "VeeamSoMfaSecretKey": "KRSXG5CTMVRXEZLU",
+  "VeeamSoRecoveryToken": "3F2504E0-4F89-11D3-9A0C-0305E82C3301",
+  "NtpServer": ["time.nist.gov"],
+  "NtpRunSync": true
+}

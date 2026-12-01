@@ -1,0 +1,72 @@
+{
+  "LegacyISOPatch": false,
+  "ApplianceType": "VSA",
+  "SeedISO": "vsa02_seed.iso",
+  "InstallMode": "install",
+  "Hostname": "vsa02",
+
+  "UseDHCP": false,
+  "MacAddress": "00:50:56:00:00:01",
+  "StaticIP": "192.168.10.10",
+  "Subnet": "255.255.255.0",
+  "Gateway": "192.168.10.1",
+  "DNSServers": ["192.168.10.53", "192.168.10.54"],
+
+  "VeeamAdminPassword": "Ch@ng3M3-Adm1n-Pw",
+  "VeeamAdminIsPasswordCrypted": false,
+  "VeeamAdminIsMfaEnabled": true,
+  "VeeamAdminMfaSecretKey": "JVDECICTMVRXEZLU",
+  "VeeamAdminIsTempPassword": false,
+
+  "VeeamSoIsEnabled": true,
+  "VeeamSoPassword": "Ch@ng3M3-S0-Pw-2",
+  "VeeamSoIsPasswordCrypted": false,
+  "VeeamSoIsMfaEnabled": true,
+  "VeeamSoMfaSecretKey": "KRSXG5CTMVRXEZLU",
+  "VeeamSoIsTempPassword": false,
+  "VeeamSoRecoveryToken": "3F2504E0-4F89-11D3-9A0C-0305E82C3301",
+
+  "NtpServer": ["ntp1.example.local", "ntp2.example.local"],
+  "NtpRunSync": true,
+  "NtpStrict": true,
+
+  "DomainAddress": "",
+  "DomainOneTimePassword": "",
+  "DomainKerberosTicketBase64": "",
+  "DomainComputerOU": "",
+
+  "HighAvailabilityEnabled": false,
+  "HighAvailabilityTimeout": 3600,
+  "ExternalManagersInstallationEnabled": false,
+  "ExternalManagersInstallationTimeout": 3600,
+
+  "LicenseVBRTune": false,
+  "LicenseFile": "Veeam-100instances-entplus-monitoring-nfr.lic",
+
+  "Users": [
+    {
+      "name": "monitoringadmin",
+      "password": "Ch@ng3M3-Us3r-Pw",
+      "role": "Host Administrator",
+      "description": "Monitoring account with an API key",
+      "isTempPassword": false,
+      "isMfaEnabled": true,
+      "mfaSecretKey": "MFRGGZDFMZTWQ2LK",
+      "apiKeys": [
+        {
+          "value": "vhmk_0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef",
+          "name": "monitoring-key",
+          "description": "Read-only monitoring",
+          "scopes": ["monitoring"],
+          "validForDays": 365
+        }
+      ]
+    },
+    {
+      "name": "backupops",
+      "password": "Ch@ng3M3-0ps-Pw-4",
+      "role": "User",
+      "vbrRoles": ["Backup Operator", "Restore Operator"]
+    }
+  ]
+}

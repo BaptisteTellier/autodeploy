@@ -49,3 +49,5 @@ EGM.md
 /egm-context/
 /*_report.md
 /goldfish_review_report.md
+/.autotest/
+/.seed-*/

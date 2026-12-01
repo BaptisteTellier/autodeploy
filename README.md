@@ -11,13 +11,21 @@
 
 This advanced PowerShell script automates the customization of Veeam Software Appliance ISO files, enabling fully automated, unattended appliance deployments with enterprise-grade, reusable configurations. It supports JSON configuration loading, out-of-place ISO modification, advanced logging, and optional IS backup creation. Network, security, and monitoring details can be configured to fit enterprise environments.
 
-- Tested on build 13.0.0.4967_20250822 & 13.0.1.180_20251101 & 13.0.1.2067_20260310 & 13.1.0.411
+- Tested on build 13.0.0.4967_20250822 & 13.0.1.180_20251101 & 13.0.1.2067_20260310 & 13.1.0.411 (legacy patched-ISO mode)
+- **Two modes since v2.10**: the default **seed ISO** mode builds a small cloud-init ISO (`cidata`) that you attach next to the untouched Veeam ISO (Veeam **13.2.0.193 or later**). The **legacy** mode (`"LegacyISOPatch": true`) keeps patching the Veeam ISO for older builds and for features the Veeam answer file cannot express.
 - For Auto-Deployment PowerShell exemple : [Powershell Folder](https://github.com/BaptisteTellier/autodeploy/tree/main/powershell)
 - For Packer remote kickstart exemple : [Packer Folder](https://github.com/BaptisteTellier/autodeploy/tree/main/packer)
 - Youtube video - French audi with Eng Sub : [Part 1](https://www.youtube.com/watch?v=Ri877QyX6i8) [Part 2](https://www.youtube.com/watch?v=fIvcHSPhUUM) [Part 3](https://www.youtube.com/watch?v=MwQcrLufKDU) [Part 4](https://www.youtube.com/watch?v=O56TzfvDNT0) [Part 5](https://www.youtube.com/watch?v=-LA9wKzujyA) 
 ---
 
 ## What's New (v2.10)
+- **New default: cloud-init seed ISO (BREAKING)**: without `LegacyISOPatch`, the script no longer opens the Veeam ISO. It writes `<Hostname>_seed.iso` (volume label `cidata`, a few KB) containing the Veeam autoinstall file, `user-data` (Host Management answer file), `meta-data` and, for static IP, `network-config`, as documented by Veeam for build 13.2.0.193. See [Quick Start (seed ISO)](#quick-start-seed-iso-veeam-1320193).
+- **`LegacyISOPatch`**: set `"LegacyISOPatch": true` to keep the patched-ISO flow. Its output is unchanged.
+- **Migration**: a v2.9 JSON contains legacy-only keys (`SourceISO`, `GrubTimeout`, ...), so it now fails with a message listing them. Add `"LegacyISOPatch": true` to keep the old behavior, or remove those keys to switch to seed mode. A key of the other mode is always rejected when present, whatever its value.
+- **New seed-mode keys**: `SeedISO`, `InstallMode` (`install` / `reinstall` / `none`), `MacAddress`, `NtpStrict`, `VeeamAdminIsTempPassword`, `VeeamAdminIsPasswordCrypted`, `VeeamSoIsTempPassword`, `VeeamSoIsPasswordCrypted`, `DomainAddress`, `DomainOneTimePassword`, `DomainKerberosTicketBase64`, `DomainComputerOU`, `Users` (extra accounts and API keys). Samples: `seed-vsa-dhcp.json`, `seed-vsa-static.json` (every key), `seed-via.json`, `seed-viahr.json`.
+- **Seed mode validates before writing**: password policy, Base32 MFA keys, recovery token GUID, hostname, IPv4 addresses and gateway-in-subnet, MAC address, domain join, `Users[]` structure. Messages name the key, never the value.
+- **Seed mode does not use the legacy defaults for secrets or network**: `VeeamAdminPassword` and `Hostname` are required; absent secrets are left out; `UseDHCP` defaults to `true`.
+- **Lab samples**: `powershell/viaproxy.json` and `powershell/vhr.json` had `NodeExporter: true`, which fails on VIA since v2.8; set to `false`.
 - **Configuration restore removed (BREAKING)**: the `RestoreConfig` / `ConfigPasswordSo` JSON keys, the `conf/` folder (`unattended.xml`, `veeam_addsoconfpw.sh`, sample `.bco`) and the `offline_repo/` RPM bundle (oathtool/curl) are gone. A JSON with `"RestoreConfig": true` now makes the script fail; with `false` (or `ConfigPasswordSo`) the keys are only reported as unknown and ignored. To restore a configuration, follow the [Veeam unattended restore procedure](https://helpcenter.veeam.com/docs/vbr/userguide/restore_vbr_linux_edit.html?ver=13) after deployment.
 - **`vcsp/` helper scripts removed**: they were not used by `autodeploy.ps1` (VCSP connection is done with the `VCSP*` JSON keys).
 
@@ -58,6 +66,8 @@ This advanced PowerShell script automates the customization of Veeam Software Ap
 ## Features
 
 - Load configuration from JSON for reproducible deployments
+- **Seed ISO mode (default, 13.2+)**: generate a cloud-init `cidata` ISO next to the untouched Veeam ISO, with extra users, API keys and domain join
+- **Legacy mode** (`LegacyISOPatch: true`): patch the Veeam ISO for older builds
 - Cross-platform: Windows (WSL), macOS, Linux
 - APPLIANCE TYPE SELECTION: Support for VSA, VIA, VIAiscsi, and VIAHR appliances with dedicated deployment workflows
 - Modify ISO files (create custom copies or modify in place)
@@ -129,7 +139,48 @@ the script calls it directly.
 
 ---
 
-## Quick Start
+## Quick Start (seed ISO, Veeam 13.2.0.193+)
+
+> Seed mode needs **Veeam 13.2.0.193 or later**. For older builds use the legacy mode below.
+
+1. Copy one of the samples and edit it: `seed-vsa-dhcp.json` (minimal), `seed-vsa-static.json` (every key), `seed-via.json`, `seed-viahr.json`. Only `Hostname` and `VeeamAdminPassword` are required.
+
+2. Run the script (no Veeam ISO needed in the folder):
+
+    ```powershell
+    .\autodeploy.ps1 -ConfigFile "seed-vsa-dhcp.json"
+    ```
+
+3. Deploy (VM):
+    1. Attach the **Veeam ISO** and the **seed ISO** to two CD/DVD drives. Boot order: disk first (a blank disk falls through to the DVD).
+    2. Boot: the installer reads the autoinstall file and installs without prompts.
+    3. After the install, detach the **Veeam ISO** (keep the seed) and boot from the system disk. cloud-init applies the answer file.
+    4. When the console shows the appliance address, detach the seed ISO and **delete the file**: it contains cleartext secrets.
+
+    > Every boot from the Veeam ISO while the seed (with its autoinstall file) is attached **erases the disks**.
+    > Physical server: copy the seed files to a FAT32 USB drive labelled `CIDATA` instead of attaching the ISO.
+
+**Static IP**: set `"UseDHCP": false` with `StaticIP`, `Subnet`, `Gateway`, `DNSServers` and the adapter `MacAddress` (Veeam's `network-config` matches the adapter by MAC; pin a static MAC on platforms that assign one at first boot, e.g. Hyper-V). If the configuration is wrong, the appliance silently falls back to DHCP: a DHCP address on the console means the MAC did not match.
+
+**Already installed appliance / OVA / Hyper-V template**: set `"InstallMode": "none"` to build a configuration-only seed (no autoinstall file).
+
+**Reinstall** (`"InstallMode": "reinstall"`): the disk already boots an appliance, so boot **once from the Veeam ISO** (not disk first), then detach it and boot from disk with the seed still attached.
+
+**Migrating a v2.9 static-IP JSON**: seed mode defaults to DHCP, so set `"UseDHCP": false` explicitly and add `MacAddress`. A JSON with `StaticIP`/`Subnet`/`Gateway`/`MacAddress` but no `UseDHCP` is rejected.
+
+**vSphere without an ISO**: Veeam also reads `user-data` from the VM advanced parameters `guestinfo.userdata` (Base64) and `guestinfo.userdata.encoding` = `base64`. Extract `user-data` from the seed ISO and encode it:
+
+```powershell
+[Convert]::ToBase64String([IO.File]::ReadAllBytes("C:\cloud-init\user-data"))
+```
+
+**Not available in seed mode** (legacy only): `KeyboardLayout`, `Timezone`, `HostsEntries`, `Debug`, `NodeExporter`, `SyslogServer`, `VCSP*`, `GrubTimeout`. Multi-NIC, VLAN, bonding and IPv6 static configuration are not documented by Veeam for `network-config`.
+
+---
+
+## Quick Start (legacy: patched ISO)
+
+> Add `"LegacyISOPatch": true` to the JSON. All existing legacy samples (`production-config.json`, `static.json`, `viaproxy.json`, `viascsi.json`, `vhr.json`) already have it.
 
 ### Using JSON Configuration (Required)
 
@@ -139,6 +190,7 @@ the script calls it directly.
 
     ```
     {
+    "LegacyISOPatch": true,
     "SourceISO": "VeeamSoftwareAppliance_13.0.1.180_20251101.iso",
     "OutputISO": "",
     "ApplianceType": "VSA",
@@ -200,6 +252,43 @@ the script calls it directly.
 ## Configuration Parameters
 
 > All keys below are **JSON config keys** (since v2.7). The only CLI argument is `-ConfigFile <path-to-json>`. Any key omitted from the JSON keeps its built-in default.
+>
+> **Modes (v2.10)**: each key belongs to one mode. A key of the other mode present in the JSON makes the script fail.
+>
+> | Mode | Keys |
+> |---|---|
+> | Both | `LegacyISOPatch`, `ApplianceType`, `Hostname`, `UseDHCP`, `StaticIP`, `Subnet`, `Gateway`, `DNSServers`, `VeeamAdmin*` / `VeeamSo*` (except the seed-only ones below), `NtpServer`, `NtpRunSync`, `HighAvailability*`, `ExternalManagersInstallation*`, `LicenseVBRTune`, `LicenseFile`, `VIASingleDisk` |
+> | Legacy only | `SourceISO`, `OutputISO`, `InPlace`, `CreateBackup`, `CleanupCFGFiles`, `CFGOnly`, `GrubTimeout`, `KeyboardLayout`, `Timezone`, `HostsEntries`, `Debug`, `NodeExporter`, `NodeExporterTLSEnabled`, `SyslogServer`, `VCSPConnection`, `VCSPUrl`, `VCSPLogin`, `VCSPPassword` |
+> | Seed only | see [Seed-mode Parameters](#seed-mode-parameters) |
+>
+> In seed mode the defaults in the tables below do **not** apply to secrets and network keys: see [Seed-mode Parameters](#seed-mode-parameters).
+
+### Seed-mode Parameters
+
+| Parameter | Type | Description | Default (seed mode) |
+|-----------|------|-------------|---------------------|
+| LegacyISOPatch | Bool | `false`: build a seed ISO. `true`: patch the Veeam ISO (legacy). | false |
+| SeedISO | String | Output file name in the working folder (no folder part). Must not exist yet. | `<Hostname>_seed.iso` |
+| InstallMode | String | `install` (wipe all disks, install), `reinstall` (reinstall OS, keep data disk), `none` (configuration only, no autoinstall file) | install |
+| Hostname | String | **Required.** DNS label, 63 chars max (15 with `DomainAddress`). Written to `meta-data`. | _(none)_ |
+| VeeamAdminPassword | String | **Required.** Cleartext, or a crypt(3) hash with `VeeamAdminIsPasswordCrypted`. | _(none)_ |
+| UseDHCP | Bool | DHCP on every adapter. With `false`, `StaticIP`, `Subnet`, `Gateway`, `DNSServers` and `MacAddress` are required. | true |
+| MacAddress | String | MAC of the adapter that gets the static IP, `00:50:56:00:00:01` form. | _(none)_ |
+| VeeamAdminMfaSecretKey / VeeamSoMfaSecretKey | String | 16 Base32 characters (A-Z, 2-7). Omitted: MFA is configured at first login. | _(omitted)_ |
+| VeeamAdminIsTempPassword / VeeamSoIsTempPassword | Bool | Change password at first login. Not allowed with an MFA secret key. | false |
+| VeeamAdminIsPasswordCrypted / VeeamSoIsPasswordCrypted | Bool | The password value is a crypt(3) hash (policy check skipped). | false |
+| VeeamSoIsEnabled | Bool | `false`: no Security Officer; the other `VeeamSo*` keys are ignored. On `VIAHR`, MFA is then mandatory for veeamadmin and Host Administrators. | true |
+| VeeamSoPassword / VeeamSoRecoveryToken | String | Omitted when empty. Token: GUID `8-4-4-4-12` without braces. | _(omitted)_ |
+| NtpServer | Array | NTP servers; the `ntp` section is omitted when empty. | `[]` |
+| NtpRunSync | Bool | Sync time during configuration (recommended with MFA). | false |
+| NtpStrict | Bool | `false`: continue the configuration if NTP fails. | true |
+| DomainAddress | String | VSA only. Domain or DC FQDN. Needs exactly one of `DomainOneTimePassword` / `DomainKerberosTicketBase64` (domain account credentials are not supported by Veeam). | _(omitted)_ |
+| DomainOneTimePassword | String | One-time password of the pre-staged computer account. | _(omitted)_ |
+| DomainKerberosTicketBase64 | String | Base64 MIT Kerberos credentials cache. | _(omitted)_ |
+| DomainComputerOU | String | OU for the computer account. | _(omitted)_ |
+| Users | Array | Extra accounts in Veeam's native format: `name`, `password`, `role` (`Host Administrator`, `Security Officer`, `User`, `Service Account` on VSA), `description`, `isTempPassword`, `isMfaEnabled`, `mfaSecretKey`, `isPasswordCrypted`, `vbrRoles` (VSA), `apiKeys[]` (`value`, `name`, `description`, `scopes`, `validForDays`; Host Administrator only). See `seed-vsa-static.json`. | `[]` |
+| HighAvailability* / ExternalManagersInstallation* | Bool / Int | VSA only. Timeouts in seconds (external managers: 604800 max). | false / 3600 |
+| LicenseVBRTune / LicenseFile | Bool / String | VSA only. Embeds `license/<LicenseFile>` as `vbrLicense.licenseBase64`. | false / _(none)_ |
 
 ### Core Parameters
 
@@ -282,14 +371,14 @@ the script calls it directly.
 ### Security Notes
 
 **Password Requirements**
-- The passwords for the veeamadmin and veeamso account must meet the following requirements:
+- The passwords for the veeamadmin and veeamso account (and, in seed mode, every `Users[]` account) must meet the following requirements:
 - 15 characters minimum
 - 1 upper case character
 - 1 lower case character
 - 1 numeric character
 - 1 special character
-- No more than 3 characters of the same class in a row. For example, you cannot use more than 3 lowercase or 3 numerical characters in sequence
-- The passwords for the veeamadmin and veeamso accounts must be different
+- No more than 4 characters of the same class in a row. For example, you cannot use more than 4 lowercase or 4 numerical characters in sequence
+- The passwords for the veeamadmin, veeamso and additional accounts must be different
 **NTP Configuration**
 - To avoid timing issues with multifactor authentication, it is recommended to set ntp.runSync=true.
 **MFA requirements**
@@ -299,16 +388,17 @@ the script calls it directly.
 - The SO account provides service-level access separate from the administrative account for improved security separation
 
 ### Network Security
-- **IP Validation**: the script does **not** validate IPv4 format for `StaticIP`, `Subnet`, `Gateway` or `DNSServers`. Values are written to the kickstart `network` line as given. The only check is that `StaticIP`, `Subnet` and `Gateway` are non-blank when `UseDHCP=false`.
+- **IP Validation (legacy mode)**: the script does **not** validate IPv4 format for `StaticIP`, `Subnet`, `Gateway` or `DNSServers`. Values are written to the kickstart `network` line as given. The only check is that `StaticIP`, `Subnet` and `Gateway` are non-blank when `UseDHCP=false`.
+- **IP Validation (seed mode)**: `StaticIP`, `Gateway` and each `DNSServers` entry must be dotted IPv4 addresses, `Subnet` a contiguous mask, the gateway inside the subnet, and `MacAddress` six hex pairs. These checks matter because Veeam falls back to DHCP without an error on an invalid `network-config`.
 - **DNS Configuration**: Support for multiple DNS servers (joined with `,`)
 
 ### Input restrictions enforced by `Test-ParameterSafety`
 Values are spliced into bash and xorriso arguments, so the script refuses (throws on) these characters:
 - `VCSPUrl`, `VCSPLogin`, `VCSPPassword`: no `'` `"` `` ` `` `$`, CR or LF
-- `SourceISO`, `OutputISO`, `LicenseFile`: no `'` `"` `` ` `` `$` `;` `&` `|` `<` `>`, CR or LF
+- `SourceISO`, `OutputISO`, `LicenseFile`, `SeedISO`: no `'` `"` `` ` `` `$` `;` `&` `|` `<` `>`, CR or LF
 - `HostsEntries` elements: no CR/LF, and no element equal to `EOF`
 - `VeeamAdminPassword` is not restricted (it is written inside a quoted heredoc)
-- Password complexity, Base32 MFA keys, the GUID recovery token format and the 15-character hostname limit are **not** checked by the script: the appliance enforces them at install time.
+- Legacy mode: password complexity, Base32 MFA keys, the GUID recovery token format and the 15-character hostname limit are **not** checked by the script: the appliance enforces them at install time. Seed mode checks them before writing the seed ISO (API key formats, scopes and `vbrRoles` values are left to the appliance).
 
 ### File Security
 - **Transcript Logging**: Comprehensive logging with timestamp and severity levels
@@ -493,7 +583,7 @@ $block += "echo 'License file applied successfully'"
 ## Author & Stats
 
 **Author**: Baptiste TELLIER  
-**Version**: 2.8
+**Version**: 2.10
 **Creation**: November 28, 2025
 
 ![GitHub stars](https://img.shields.io/github/stars/BaptisteTellier/autodeploy)

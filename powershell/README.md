@@ -29,6 +29,8 @@ The Hyper-V module is a Windows feature and is not published on the PowerShell G
 
 `Install-VeeamInfra.ps1` does not need a gallery module either. It loads `Veeam.Backup.PowerShell.dll` from the local VBR console install (`C:\Program Files\Veeam\Backup and Replication\Console\`), so the Veeam B&R Console must be installed on the machine that runs it.
 
+> **v2.10**: the lab JSON files (`dhcp.json`, `viaproxy.json`, `vhr.json`) use `"LegacyISOPatch": true` (patched-ISO flow), because `AutoProvisionning.ps1` attaches one ISO per VM and the seed mode needs a second DVD drive for the cidata seed ISO.
+
 ## 🚀 Quick Start
 
 ### Complete Deployment Workflow
