@@ -3,7 +3,7 @@
 [![PowerShell](https://img.shields.io/badge/PowerShell-7%2B-blue.svg)](https://docs.microsoft.com/en-us/powershell/)
 [![License](https://img.shields.io/badge/License-MIT-green.svg)](LICENSE)
 [![Platform](https://img.shields.io/badge/Platform-Windows%20%7C%20macOS%20%7C%20Linux-lightgrey.svg)](#prerequisites)
-[![Veeam](https://img.shields.io/badge/Veeam-v13.1-00B336.svg)](https://www.veeam.com/)
+[![Veeam](https://img.shields.io/badge/Veeam-v13.2-00B336.svg)](https://www.veeam.com/)
 
 > 🚀 **Enterprise-grade PowerShell automation tool for customizing Veeam Software Appliance ISO files.**
 
@@ -12,6 +12,7 @@
 This advanced PowerShell script automates the customization of Veeam Software Appliance ISO files, enabling fully automated, unattended appliance deployments with enterprise-grade, reusable configurations. It supports JSON configuration loading, out-of-place ISO modification, advanced logging, and optional IS backup creation. Network, security, and monitoring details can be configured to fit enterprise environments.
 
 - Tested on build 13.0.0.4967_20250822 & 13.0.1.180_20251101 & 13.0.1.2067_20260310 & 13.1.0.411 (legacy patched-ISO mode)
+- Tested on build 13.2.0.193 (seed ISO mode)
 - **Two modes since v2.10**: the default **seed ISO** mode builds a small cloud-init ISO (`cidata`) that you attach next to the untouched Veeam ISO (Veeam **13.2.0.193 or later**). The **legacy** mode (`"LegacyISOPatch": true`) keeps patching the Veeam ISO for older builds and for features the Veeam answer file cannot express.
 - For Auto-Deployment PowerShell exemple : [Powershell Folder](https://github.com/BaptisteTellier/autodeploy/tree/main/legacy/powershell)
 - For Packer remote kickstart exemple : [Packer Folder](https://github.com/BaptisteTellier/autodeploy/tree/main/legacy/packer)
