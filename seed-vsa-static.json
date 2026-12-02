@@ -7,22 +7,22 @@
 
   "UseDHCP": false,
   "MacAddress": "00:50:56:00:00:01",
-  "StaticIP": "192.168.10.10",
+  "StaticIP": "192.168.1.30",
   "Subnet": "255.255.255.0",
-  "Gateway": "192.168.10.1",
-  "DNSServers": ["192.168.10.53", "192.168.10.54"],
+  "Gateway": "192.168.1.1",
+  "DNSServers": ["192.168.1.64", "8.8.4.4"],
 
-  "VeeamAdminPassword": "Ch@ng3M3-Adm1n-Pw",
+  "VeeamAdminPassword": "123q123Q123!123",
   "VeeamAdminIsMfaEnabled": true,
-  "VeeamAdminMfaSecretKey": "JVDECICTMVRXEZLU",
+  "VeeamAdminMfaSecretKey": "JBSWY2DPEHPK2PXP",
   "VeeamAdminIsTempPassword": false,
 
   "VeeamSoIsEnabled": true,
-  "VeeamSoPassword": "Ch@ng3M3-S0-Pw-2",
+  "VeeamSoPassword": "123w123W123!123",
   "VeeamSoIsMfaEnabled": true,
-  "VeeamSoMfaSecretKey": "KRSXG5CTMVRXEZLU",
+  "VeeamSoMfaSecretKey": "JBSWY2DPEHPK2PXP",
   "VeeamSoIsTempPassword": false,
-  "VeeamSoRecoveryToken": "3F2504E0-4F89-11D3-9A0C-0305E82C3301",
+  "VeeamSoRecoveryToken": "12345678-90ab-cdef-1234-567890abcdef",
 
   "NtpServer": ["ntp1.example.local", "ntp2.example.local"],
   "NtpRunSync": true,
@@ -34,9 +34,9 @@
   "DomainComputerOU": "",
 
   "HighAvailabilityEnabled": false,
-  "HighAvailabilityTimeout": 3600,
+  "HighAvailabilityTimeout": 28800,
   "ExternalManagersInstallationEnabled": false,
-  "ExternalManagersInstallationTimeout": 3600,
+  "ExternalManagersInstallationTimeout": 1800,
 
   "LicenseVBRTune": false,
   "LicenseFile": "Veeam-100instances-entplus-monitoring-nfr.lic",

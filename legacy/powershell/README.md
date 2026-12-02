@@ -383,7 +383,7 @@ Required ports for Veeam infrastructure:
 ```
 autodeploy/
 ├── autodeploy.ps1 # ISO builder called by Create-ISO.ps1
-└── powershell/
+└── legacy/powershell/
   ├── Create-ISO.ps1 # ISO generation wrapper
   ├── AutoProvisionning.ps1 # Hyper-V VM provisioning
   ├── Install-VeeamInfra.ps1 # Veeam infrastructure configuration

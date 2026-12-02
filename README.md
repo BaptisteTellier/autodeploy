@@ -13,8 +13,8 @@ This advanced PowerShell script automates the customization of Veeam Software Ap
 
 - Tested on build 13.0.0.4967_20250822 & 13.0.1.180_20251101 & 13.0.1.2067_20260310 & 13.1.0.411 (legacy patched-ISO mode)
 - **Two modes since v2.10**: the default **seed ISO** mode builds a small cloud-init ISO (`cidata`) that you attach next to the untouched Veeam ISO (Veeam **13.2.0.193 or later**). The **legacy** mode (`"LegacyISOPatch": true`) keeps patching the Veeam ISO for older builds and for features the Veeam answer file cannot express.
-- For Auto-Deployment PowerShell exemple : [Powershell Folder](https://github.com/BaptisteTellier/autodeploy/tree/main/powershell)
-- For Packer remote kickstart exemple : [Packer Folder](https://github.com/BaptisteTellier/autodeploy/tree/main/packer)
+- For Auto-Deployment PowerShell exemple : [Powershell Folder](https://github.com/BaptisteTellier/autodeploy/tree/main/legacy/powershell)
+- For Packer remote kickstart exemple : [Packer Folder](https://github.com/BaptisteTellier/autodeploy/tree/main/legacy/packer)
 - Youtube video - French audi with Eng Sub : [Part 1](https://www.youtube.com/watch?v=Ri877QyX6i8) [Part 2](https://www.youtube.com/watch?v=fIvcHSPhUUM) [Part 3](https://www.youtube.com/watch?v=MwQcrLufKDU) [Part 4](https://www.youtube.com/watch?v=O56TzfvDNT0) [Part 5](https://www.youtube.com/watch?v=-LA9wKzujyA) 
 ---
 
@@ -25,9 +25,10 @@ This advanced PowerShell script automates the customization of Veeam Software Ap
 - **New seed-mode keys**: `SeedISO`, `InstallMode` (`install` / `reinstall` / `none`), `MacAddress`, `InterfaceName` (experimental), `NtpStrict`, `VeeamAdminIsTempPassword`, `VeeamSoIsTempPassword`, `DomainAddress`, `DomainOneTimePassword`, `DomainKerberosTicketBase64`, `DomainComputerOU`, `Users` (extra accounts and API keys). Samples: `seed-reference.jsonc` (every key and account type, commented), `seed-vsa-dhcp.json`, `seed-vsa-static.json`, `seed-via.json`, `seed-viahr.json`.
 - **Passwords are hashed in the seed ISO**: write cleartext passwords in the JSON; seed mode checks them against the Veeam policy, then writes each one (veeamadmin, veeamso, `Users[]`) as a SHA-512 crypt hash with `isPasswordCrypted: true`. See [Passwords in the seed ISO](#passwords-in-the-seed-iso).
 - **Static IP without a MAC address (experimental)**: `InterfaceName` (for example `eth0`, `ens192`) instead of `MacAddress`. Outside Veeam's documented format.
+- **Legacy files moved to `legacy/`**: the patched-ISO samples (`production-config.json`, `static.json`, `vhr.json`, `viaproxy.json`, `viascsi.json`), the Hyper-V lab scripts (`powershell/`), the Packer example (`packer/`) and the old sample logs (`log/`). Run them with `-ConfigFile "legacy/<file>.json"`; the seed samples stay at the root.
 - **Seed mode validates before writing**: password policy, Base32 MFA keys, recovery token GUID, hostname, IPv4 addresses and gateway-in-subnet, MAC address, domain join, `Users[]` structure. Messages name the key, never the value.
 - **Seed mode does not use the legacy defaults for secrets or network**: `VeeamAdminPassword` and `Hostname` are required; absent secrets are left out; `UseDHCP` defaults to `true`.
-- **Lab samples**: `powershell/viaproxy.json` and `powershell/vhr.json` had `NodeExporter: true`, which fails on VIA since v2.8; set to `false`.
+- **Lab samples**: `legacy/powershell/viaproxy.json` and `legacy/powershell/vhr.json` had `NodeExporter: true`, which fails on VIA since v2.8; set to `false`.
 - **Configuration restore removed (BREAKING)**: the `RestoreConfig` / `ConfigPasswordSo` JSON keys, the `conf/` folder (`unattended.xml`, `veeam_addsoconfpw.sh`, sample `.bco`) and the `offline_repo/` RPM bundle (oathtool/curl) are gone. A JSON with `"RestoreConfig": true` now makes the script fail; with `false` (or `ConfigPasswordSo`) the keys are only reported as unknown and ignored. To restore a configuration, follow the [Veeam unattended restore procedure](https://helpcenter.veeam.com/docs/vbr/userguide/restore_vbr_linux_edit.html?ver=13) after deployment.
 - **`vcsp/` helper scripts removed**: they were not used by `autodeploy.ps1` (VCSP connection is done with the `VCSP*` JSON keys).
 
@@ -204,7 +205,7 @@ To check a hash, take the salt between the second and third `$` and run `openssl
 
 ## Quick Start (legacy: patched ISO)
 
-> Add `"LegacyISOPatch": true` to the JSON. All existing legacy samples (`production-config.json`, `static.json`, `viaproxy.json`, `viascsi.json`, `vhr.json`) already have it.
+> Add `"LegacyISOPatch": true` to the JSON. All legacy samples in `legacy/` (`production-config.json`, `static.json`, `viaproxy.json`, `viascsi.json`, `vhr.json`, `powershell/*.json`) already have it.
 
 ### Using JSON Configuration (Required)
 
@@ -227,15 +228,15 @@ To check a hash, take the salt between the second and third `$` and run `openssl
     "Timezone": "Europe/Paris",
     "Hostname": "veeam-backup",
     "UseDHCP": false,
-    "StaticIP": "192.168.1.166",
+    "StaticIP": "192.168.1.30",
     "Subnet": "255.255.255.0",
     "Gateway": "192.168.1.1",
-    "DNSServers": ["192.168.1.64", "8.8.8.4", "8.8.8.8"],
+    "DNSServers": ["192.168.1.64", "8.8.4.4"],
     "VeeamAdminPassword": "123q123Q123!123",
-    "VeeamAdminMfaSecretKey": "JBSWY3DPEHPK3PXP",
+    "VeeamAdminMfaSecretKey": "JBSWY2DPEHPK2PXP",
     "VeeamAdminIsMfaEnabled": "true",
     "VeeamSoPassword": "123w123W123!123",
-    "VeeamSoMfaSecretKey": "JBSWY3DPEHPK3PXP",
+    "VeeamSoMfaSecretKey": "JBSWY2DPEHPK2PXP",
     "VeeamSoIsMfaEnabled": "true",
     "VeeamSoRecoveryToken": "12345678-90ab-cdef-1234-567890abcdef",
     "VeeamSoIsEnabled": "true",
@@ -243,9 +244,9 @@ To check a hash, take the salt between the second and third `$` and run `openssl
     "NtpRunSync": "true",
     "HostsEntries": ["10.10.0.10   vbr01 vbr01.lab.local"],
     "ExternalManagersInstallationEnabled": false,
-    "ExternalManagersInstallationTimeout": 3600,
+    "ExternalManagersInstallationTimeout": 1800,
     "HighAvailabilityEnabled": false,
-    "HighAvailabilityTimeout": 3600,
+    "HighAvailabilityTimeout": 28800,
     "NodeExporter": false,
     "NodeExporterTLSEnabled": false,
     "LicenseVBRTune": false,
@@ -263,9 +264,9 @@ To check a hash, take the salt between the second and third `$` and run `openssl
 
 3. Run:
     `
-    .\autodeploy.ps1 -ConfigFile "production-config.json"
+    .\autodeploy.ps1 -ConfigFile "legacy/production-config.json"
     `
-4. See [Powershell Folder](https://github.com/BaptisteTellier/autodeploy/tree/main/powershell) for Auto-Deployment PowerShell Exemple :
+4. See [Powershell Folder](https://github.com/BaptisteTellier/autodeploy/tree/main/legacy/powershell) for Auto-Deployment PowerShell Exemple :
 
 - Create-ISO.ps1 - Generates multiple bootable ISO images for Veeam appliances ( VSA + VIA Proxy + VIA Hardened Repository )
 - AutoProvisionning.ps1 - Add ISO to VMs, change boot order to DVD-ROM and starts Hyper-V VMs
@@ -311,7 +312,7 @@ To check a hash, take the salt between the second and third `$` and run `openssl
 | DomainKerberosTicketBase64 | String | Base64 MIT Kerberos credentials cache. | _(omitted)_ |
 | DomainComputerOU | String | OU for the computer account. | _(omitted)_ |
 | Users | Array | Extra accounts in Veeam's native format: `name`, `password`, `role` (`Host Administrator`, `Security Officer`, `User`, `Service Account` on VSA), `description`, `isTempPassword`, `isMfaEnabled`, `mfaSecretKey`, `vbrRoles` (VSA), `apiKeys[]` (`value`, `name`, `description`, `scopes`, `validForDays`; Host Administrator only). See `seed-reference.jsonc`. | `[]` |
-| HighAvailability* / ExternalManagersInstallation* | Bool / Int | VSA only. Timeouts in seconds (external managers: 604800 max). | false / 3600 |
+| HighAvailability* / ExternalManagersInstallation* | Bool / Int | VSA only. Timeouts in seconds (external managers: 604800 max). | false / 28800 (HA), 1800 (external managers): Veeam's defaults |
 | LicenseVBRTune / LicenseFile | Bool / String | VSA only. Embeds `license/<LicenseFile>` as `vbrLicense.licenseBase64`. | false / _(none)_ |
 
 ### Core Parameters
@@ -380,9 +381,9 @@ To check a hash, take the salt between the second and third `$` and run `openssl
 | VCSPLogin                           | String | VCSP tenant login.                                                                                                                                                                                | ""                                               |
 | VCSPPassword                        | String | VCSP tenant password.                                                                                                                                                                             | ""                                               |
 | ExternalManagersInstallationEnabled | Bool   | VSA 13.1+. Allow installation of external managers. After the timeout expires, Veeam Host Manager automatically disables the option.                                                              | false                                            |
-| ExternalManagersInstallationTimeout | Int    | VSA 13.1+. Timeout (seconds) for the external managers installation window.                                                                                                                       | 3600 (60 min)                                    |
+| ExternalManagersInstallationTimeout | Int    | VSA 13.1+. Timeout (seconds) for the external managers installation window.                                                                                                                       | 1800 (30 min)                                    |
 | HighAvailabilityEnabled             | Bool   | VSA 13.1+. Enable HA mode on the appliance. After the timeout expires, Veeam Host Manager automatically disables the option.                                                                      | false                                            |
-| HighAvailabilityTimeout             | Int    | VSA 13.1+. Timeout (seconds) for the HA initialization window.                                                                                                                                    | 3600 (60 min)                                    |
+| HighAvailabilityTimeout             | Int    | VSA 13.1+. Timeout (seconds) for the HA initialization window.                                                                                                                                    | 28800 (8 h)                                      |
 
 #### VIA only (VIA / VIAiscsi / VIAHR)
 

@@ -69,7 +69,7 @@ Default: "VSA"
 Path to JSON configuration file. **MANDATORY** -- this is the ONLY CLI parameter accepted.
 All other settings (ApplianceType, network, Veeam credentials, optional features, ...) MUST be defined in the JSON file.
 Built-in defaults are applied first; any key present in the JSON overrides the corresponding default.
-Example: "production-config.json"
+Example: "seed-vsa-dhcp.json" or "legacy/production-config.json"
 
 .PARAMETER SourceISO
 Specifies the filename of the source Veeam Software Appliance ISO file in the current directory.
@@ -213,7 +213,7 @@ Default: $false
 VSA 13.1+ Host Manager flag: timeout (in seconds) for the external managers installation window.
 After the timeout expires, Veeam Host Manager automatically disables the option.
 Always emitted to /etc/veeam/vbr_init.cfg as `externalManagersInstallation.timeout=<seconds>`.
-Default: 3600 (60 minutes)
+Default: 1800 (30 minutes, Veeam's default). Maximum: 604800 (seed mode check).
 
 .PARAMETER HighAvailabilityEnabled
 VSA 13.1+ Host Manager flag: enable high availability mode on the appliance.
@@ -224,7 +224,7 @@ Default: $false
 VSA 13.1+ Host Manager flag: timeout (in seconds) for the high availability initialization window.
 After the timeout expires, Veeam Host Manager automatically disables the option.
 Always emitted to /etc/veeam/vbr_init.cfg as `highAvailability.timeout=<seconds>`.
-Default: 3600 (60 minutes)
+Default: 28800 (8 hours, Veeam's default)
 
 .PARAMETER NodeExporter
 Boolean flag to enable node_exporter deployment.
@@ -330,7 +330,7 @@ Default: @()
 
 .EXAMPLE
 Run the script (JSON-only mode -- this is the only supported invocation):
-.\autodeploy.ps1 -ConfigFile "production-config.json"
+.\autodeploy.ps1 -ConfigFile "legacy/production-config.json"
 
 .NOTES
 File Name      : autodeploy.ps1
@@ -533,9 +533,9 @@ function Set-DefaultParameter {
         NtpServer                = @("time.nist.gov")
         NtpRunSync               = "true"
         ExternalManagersInstallationEnabled = $false
-        ExternalManagersInstallationTimeout = 3600    # 60 min in seconds; after timeout, Veeam auto-disables the option
+        ExternalManagersInstallationTimeout = 1800    # Veeam default (30 min); after timeout, Veeam auto-disables the option
         HighAvailabilityEnabled             = $false
-        HighAvailabilityTimeout             = 3600    # 60 min in seconds; after timeout, Veeam auto-disables the option
+        HighAvailabilityTimeout             = 28800   # Veeam default (8 h); after timeout, Veeam auto-disables the option
         NodeExporter             = $false
         NodeExporterTLSEnabled   = $false
         LicenseVBRTune           = $false
@@ -2178,8 +2178,8 @@ function Set-SeedModeDefault {
         ExternalManagersInstallationEnabled = $false
         LicenseVBRTune                      = $false
         VIASingleDisk                       = $false
-        HighAvailabilityTimeout             = 3600
-        ExternalManagersInstallationTimeout = 3600
+        HighAvailabilityTimeout             = 28800   # Veeam default (8 h)
+        ExternalManagersInstallationTimeout = 1800    # Veeam default (30 min)
     }
     $present = @($Config.PSObject.Properties.Name)
     foreach ($name in $seedDefaults.Keys) {
