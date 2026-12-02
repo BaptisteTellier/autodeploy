@@ -9,7 +9,7 @@
 
 ## Overview
 
-This advanced PowerShell script automates the customization of Veeam Software Appliance ISO files, enabling fully automated, unattended appliance deployments with enterprise-grade, reusable configurations. It supports JSON configuration loading, out-of-place ISO modification, advanced logging, and optional IS backup creation. Network, security, and monitoring details can be configured to fit enterprise environments.
+This advanced PowerShell script automates the customization of Veeam Software Appliance ISO files, enabling fully automated, unattended appliance deployments with enterprise-grade, reusable configurations. It supports JSON configuration loading, seed ISO creation and advanced logging. Network, security, and monitoring details can be configured to fit enterprise environments.
 
 - Tested on build 13.0.0.4967_20250822 & 13.0.1.180_20251101 & 13.0.1.2067_20260310 & 13.1.0.411 (legacy patched-ISO mode)
 - Tested on build 13.2.0.193 (seed ISO mode)
