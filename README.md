@@ -22,7 +22,7 @@ This advanced PowerShell script automates the customization of Veeam Software Ap
 - **New default: cloud-init seed ISO (BREAKING)**: without `LegacyISOPatch`, the script no longer opens the Veeam ISO. It writes `<Hostname>_seed.iso` (volume label `cidata`, a few KB) containing the Veeam autoinstall file, `user-data` (Host Management answer file), `meta-data` and, for static IP, `network-config`, as documented by Veeam for build 13.2.0.193. See [Quick Start (seed ISO)](#quick-start-seed-iso-veeam-1320193).
 - **`LegacyISOPatch`**: set `"LegacyISOPatch": true` to keep the patched-ISO flow. Its output is unchanged.
 - **Migration**: a v2.9 JSON contains legacy-only keys (`SourceISO`, `GrubTimeout`, ...), so it now fails with a message listing them. Add `"LegacyISOPatch": true` to keep the old behavior, or remove those keys to switch to seed mode. A key of the other mode is always rejected when present, whatever its value.
-- **New seed-mode keys**: `SeedISO`, `InstallMode` (`install` / `reinstall` / `none`), `MacAddress`, `InterfaceName` (experimental), `NtpStrict`, `VeeamAdminIsTempPassword`, `VeeamSoIsTempPassword`, `DomainAddress`, `DomainOneTimePassword`, `DomainKerberosTicketBase64`, `DomainComputerOU`, `Users` (extra accounts and API keys). Samples: `seed-vsa-dhcp.json`, `seed-vsa-static.json` (every key), `seed-via.json`, `seed-viahr.json`.
+- **New seed-mode keys**: `SeedISO`, `InstallMode` (`install` / `reinstall` / `none`), `MacAddress`, `InterfaceName` (experimental), `NtpStrict`, `VeeamAdminIsTempPassword`, `VeeamSoIsTempPassword`, `DomainAddress`, `DomainOneTimePassword`, `DomainKerberosTicketBase64`, `DomainComputerOU`, `Users` (extra accounts and API keys). Samples: `seed-reference.jsonc` (every key and account type, commented), `seed-vsa-dhcp.json`, `seed-vsa-static.json`, `seed-via.json`, `seed-viahr.json`.
 - **Passwords are hashed in the seed ISO**: write cleartext passwords in the JSON; seed mode checks them against the Veeam policy, then writes each one (veeamadmin, veeamso, `Users[]`) as a SHA-512 crypt hash with `isPasswordCrypted: true`. See [Passwords in the seed ISO](#passwords-in-the-seed-iso).
 - **Static IP without a MAC address (experimental)**: `InterfaceName` (for example `eth0`, `ens192`) instead of `MacAddress`. Outside Veeam's documented format.
 - **Seed mode validates before writing**: password policy, Base32 MFA keys, recovery token GUID, hostname, IPv4 addresses and gateway-in-subnet, MAC address, domain join, `Users[]` structure. Messages name the key, never the value.
@@ -145,7 +145,7 @@ the script calls it directly.
 
 > Seed mode needs **Veeam 13.2.0.193 or later**. For older builds use the legacy mode below.
 
-1. Copy one of the samples and edit it: `seed-vsa-dhcp.json` (minimal), `seed-vsa-static.json` (every key), `seed-via.json`, `seed-viahr.json`. Only `Hostname` and `VeeamAdminPassword` are required.
+1. Copy one of the samples and edit it: `seed-vsa-dhcp.json` (minimal), `seed-reference.jsonc` (every key, account type and option, with comments; PowerShell 7 accepts comments in the JSON), `seed-vsa-static.json`, `seed-via.json`, `seed-viahr.json`. Only `Hostname` and `VeeamAdminPassword` are required.
 
 2. Run the script (no Veeam ISO needed in the folder):
 
@@ -164,7 +164,19 @@ the script calls it directly.
 
 **Static IP**: set `"UseDHCP": false` with `StaticIP`, `Subnet`, `Gateway`, `DNSServers` and the adapter `MacAddress` (Veeam's `network-config` matches the adapter by MAC; pin a static MAC on platforms that assign one at first boot, e.g. Hyper-V). If the configuration is wrong, the appliance silently falls back to DHCP: a DHCP address on the console means the MAC did not match.
 
-**Static IP without the MAC (experimental)**: set `InterfaceName` instead of `MacAddress` to the Linux name of the adapter, as shown on the appliance console or in a previous install (typically `eth0` on Hyper-V, `ens192` or `ens160` with VMware vmxnet3). Only that adapter gets the IP. This is outside Veeam's documented `network-config` format: if the console shows a DHCP address, use `MacAddress`.
+**Static IP without the MAC (experimental)**: set `InterfaceName` instead of `MacAddress` to the Linux name of the adapter, as shown on the appliance console after a first DHCP install. Only that adapter gets the IP. This is outside Veeam's documented `network-config` format: if the console shows a DHCP address, use `MacAddress`.
+
+Typical name of the first adapter on a Rocky Linux 9 guest (not verified on every platform; the console is the reference):
+
+| Platform | Adapter | Typical name |
+|----------|---------|--------------|
+| VMware vSphere / ESXi | vmxnet3 | `ens192` (`ens160` on some VM versions) |
+| VMware Workstation | e1000 / e1000e | `ens33` (vmxnet3: `ens160`) |
+| Microsoft Hyper-V | synthetic | `eth0` |
+| Nutanix AHV | virtio | `ens3` |
+| Proxmox VE | virtio, i440fx (default) | `ens18` (q35: `enp6s18`) |
+| XCP-ng | Xen netfront | `eth0` (newer systemd: `enX0`) |
+| Physical server | | `eno1`, `enp1s0f0`… (depends on the board) |
 
 #### Passwords in the seed ISO
 
@@ -298,7 +310,7 @@ To check a hash, take the salt between the second and third `$` and run `openssl
 | DomainOneTimePassword | String | One-time password of the pre-staged computer account. | _(omitted)_ |
 | DomainKerberosTicketBase64 | String | Base64 MIT Kerberos credentials cache. | _(omitted)_ |
 | DomainComputerOU | String | OU for the computer account. | _(omitted)_ |
-| Users | Array | Extra accounts in Veeam's native format: `name`, `password`, `role` (`Host Administrator`, `Security Officer`, `User`, `Service Account` on VSA), `description`, `isTempPassword`, `isMfaEnabled`, `mfaSecretKey`, `vbrRoles` (VSA), `apiKeys[]` (`value`, `name`, `description`, `scopes`, `validForDays`; Host Administrator only). See `seed-vsa-static.json`. | `[]` |
+| Users | Array | Extra accounts in Veeam's native format: `name`, `password`, `role` (`Host Administrator`, `Security Officer`, `User`, `Service Account` on VSA), `description`, `isTempPassword`, `isMfaEnabled`, `mfaSecretKey`, `vbrRoles` (VSA), `apiKeys[]` (`value`, `name`, `description`, `scopes`, `validForDays`; Host Administrator only). See `seed-reference.jsonc`. | `[]` |
 | HighAvailability* / ExternalManagersInstallation* | Bool / Int | VSA only. Timeouts in seconds (external managers: 604800 max). | false / 3600 |
 | LicenseVBRTune / LicenseFile | Bool / String | VSA only. Embeds `license/<LicenseFile>` as `vbrLicense.licenseBase64`. | false / _(none)_ |
 
