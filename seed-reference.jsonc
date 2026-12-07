@@ -1,5 +1,5 @@
 // =============================================================================
-// autodeploy v2.10 - seed mode reference (every key, every account type)
+// autodeploy v2.11 - seed mode reference (every key, every account type)
 // =============================================================================
 // Runnable as is:   .\autodeploy.ps1 -ConfigFile "seed-reference.jsonc"
 // PowerShell 7 accepts // and /* */ comments in the JSON file.
@@ -99,6 +99,17 @@
   "NtpServer": ["ntp1.example.local", "ntp2.example.local"],   // default: none
   "NtpRunSync": true,                                  // sync during setup. Default: false
   "NtpStrict": true,                                   // false = go on if NTP fails. Default: true
+  // Experimental (2.11, outside Veeam's documented cloud-init format): IANA
+  // name, written as the cloud-init timezone key. Absent: factory timezone.
+  "Timezone": "Europe/Paris",
+
+  // ---------------------------------------------------------------------------
+  // Local name resolution (experimental, 2.11). Lines appended to /etc/hosts
+  // through cloud-init write_files, between "# --- autodeploy: custom entries"
+  // markers. They survive reboots. Not checkable remotely: use a Host
+  // Management support bundle. Absent: /etc/hosts unchanged. Default: []
+  // ---------------------------------------------------------------------------
+  "HostsEntries": ["192.168.1.20 proxy01 proxy01.lab.local", "192.168.1.21 repo01"],
 
   // ---------------------------------------------------------------------------
   // Domain join (VSA only). Hostname must be 15 characters or fewer.

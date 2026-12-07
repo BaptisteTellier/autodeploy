@@ -16,6 +16,14 @@ This PowerShell script automates the unattended deployment of Veeam Software App
 - Youtube video - French audi with Eng Sub : [Part 1](https://www.youtube.com/watch?v=Ri877QyX6i8) [Part 2](https://www.youtube.com/watch?v=fIvcHSPhUUM) [Part 3](https://www.youtube.com/watch?v=MwQcrLufKDU) [Part 4](https://www.youtube.com/watch?v=O56TzfvDNT0) [Part 5](https://www.youtube.com/watch?v=-LA9wKzujyA) 
 ---
 
+## What's New (v2.11)
+- **`Timezone` and `HostsEntries` in seed mode (experimental)**: both keys are now accepted in both modes, so one JSON builds the same appliance with the seed ISO or the patched ISO.
+  - `Timezone` (IANA name such as `Europe/Paris` or `UTC`) is written as the cloud-init `timezone:` key. Check it in Host Management after the first boot.
+  - `HostsEntries` lines are appended to `/etc/hosts` by a second cloud-init `write_files` item, between the same `# --- autodeploy: custom entries ---` markers as in legacy mode. They survive reboots, with or without the seed attached.
+  - Both are outside Veeam's documented cloud-init format. Absent or empty: nothing is written, and the seed is the same as with 2.10. In seed mode the timezone has no default (legacy mode keeps `Europe/Paris`).
+  - Seed mode refuses a timezone that is not an IANA name (legacy mode only warns), and both modes refuse a hosts entry with a control character or a byte order mark. Entries are trimmed and tabs become spaces.
+  - The entries cannot be checked remotely (no shell, no Host Management endpoint): use a Host Management support bundle. Re-attaching a newly built seed with `InstallMode: none` appends the block a second time.
+
 ## What's New (v2.10)
 - **New default: cloud-init seed ISO (BREAKING)**: without `LegacyISOPatch`, the script no longer opens the Veeam ISO. It writes `<Hostname>_seed.iso` (volume label `cidata`, a few KB) containing the Veeam autoinstall file, `user-data` (Host Management answer file), `meta-data` and, for static IP, `network-config`, as documented by Veeam for build 13.2.0.193. See [Quick Start (seed ISO)](#quick-start-seed-iso-veeam-1320193).
 - **`LegacyISOPatch`**: set `"LegacyISOPatch": true` to keep the patched-ISO flow. Its output is unchanged.
@@ -168,13 +176,13 @@ To check a hash, take the salt between the second and third `$` and run `openssl
 [Convert]::ToBase64String([IO.File]::ReadAllBytes("C:\cloud-init\user-data"))
 ```
 
-**Not available in seed mode** (legacy only, see [legacy/README.md](legacy/README.md)): `KeyboardLayout`, `Timezone`, `HostsEntries`, `Debug`, `NodeExporter`, `SyslogServer`, `VCSP*`, `GrubTimeout`. Multi-NIC, VLAN, bonding and IPv6 static configuration are not documented by Veeam for `network-config`.
+**Not available in seed mode** (legacy only, see [legacy/README.md](legacy/README.md)): `KeyboardLayout`, `Debug`, `NodeExporter`, `SyslogServer`, `VCSP*`, `GrubTimeout`. Multi-NIC, VLAN, bonding and IPv6 static configuration are not documented by Veeam for `network-config`.
 
 
 ## Configuration Parameters
 
 > All keys below are **JSON config keys**. The only CLI argument is `-ConfigFile <path-to-json>`.
-> Each key belongs to one mode; a key of the other mode present in the JSON makes the script fail. Legacy-only keys (`SourceISO`, `GrubTimeout`, `HostsEntries`, `Debug`, `NodeExporter`, `VCSP*`, ...) are documented in [legacy/README.md](legacy/README.md).
+> Each key belongs to one mode; a key of the other mode present in the JSON makes the script fail. Legacy-only keys (`SourceISO`, `GrubTimeout`, `Debug`, `NodeExporter`, `VCSP*`, ...) are documented in [legacy/README.md](legacy/README.md).
 
 ### Seed-mode Parameters
 
@@ -197,6 +205,8 @@ To check a hash, take the salt between the second and third `$` and run `openssl
 | VeeamSoIsEnabled | Bool | `false`: no Security Officer; the other `VeeamSo*` keys are ignored. On `VIAHR`, MFA is then mandatory for veeamadmin and Host Administrators. | true |
 | VeeamSoPassword / VeeamSoRecoveryToken | String | Omitted when empty. Token: GUID `8-4-4-4-12` without braces. | _(omitted)_ |
 | NtpServer | Array | NTP servers; the `ntp` section is omitted when empty. | `[]` |
+| Timezone | String | Experimental (2.11). IANA name (`Europe/Paris`, `America/New_York`, `UTC`), written as the cloud-init `timezone:` key. Verify it in Host Management. | _(omitted: factory timezone)_ |
+| HostsEntries | Array | Experimental (2.11). Lines appended to `/etc/hosts` (`<ip> <name> [alias...]`, comments allowed) through cloud-init `write_files`. A bare string is one entry. | `[]` |
 | NtpRunSync | Bool | Sync time during configuration (recommended with MFA). | false |
 | NtpStrict | Bool | `false`: continue the configuration if NTP fails. | true |
 | DomainAddress | String | VSA only. Domain or DC FQDN. Needs exactly one of `DomainOneTimePassword` / `DomainKerberosTicketBase64` (domain account credentials are not supported by Veeam). | _(omitted)_ |

@@ -211,7 +211,7 @@ Same as the [main README](../README.md#prerequisites) (PowerShell 7+, `xorriso`)
 Values are spliced into bash and xorriso arguments, so the script refuses (throws on) these characters:
 - `VCSPUrl`, `VCSPLogin`, `VCSPPassword`: no `'` `"` `` ` `` `$`, CR or LF
 - `SourceISO`, `OutputISO`, `LicenseFile`: no `'` `"` `` ` `` `$` `;` `&` `|` `<` `>`, CR or LF
-- `HostsEntries` elements: no CR/LF, and no element equal to `EOF`
+- `HostsEntries` elements: no CR/LF, no control character or byte order mark, and no element equal to `EOF` (entries are trimmed; tabs become spaces). Both keys also work in seed mode since 2.11.
 - `VeeamAdminPassword` is not restricted (it is written inside a quoted heredoc)
 - Password complexity, Base32 MFA keys, the GUID recovery token format and the 15-character hostname limit are **not** checked by the script: the appliance enforces them at install time.
 

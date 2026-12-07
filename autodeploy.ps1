@@ -12,7 +12,7 @@ Baptiste TELLIER
 .COPYRIGHT
 Copyright (c) 2025 Baptiste TELLIER
 
-.VERSION 2.10
+.VERSION 2.11
 
 .DESCRIPTION
 Automates unattended installation and initial configuration of Veeam appliances
@@ -104,7 +104,9 @@ Sets the GRUB bootloader timeout value in seconds. Default: 10
 Keyboard layout code (e.g., 'us', 'fr', 'de', 'uk'). Default: "fr"
 
 .PARAMETER Timezone
-System timezone (e.g., 'Europe/Paris', 'America/New_York'). Default: "Europe/Paris"
+System timezone, an IANA name (e.g., 'Europe/Paris', 'America/New_York', 'UTC').
+Legacy mode default: "Europe/Paris". Seed mode (2.11+, experimental): optional, empty by
+default; when set, written as the cloud-init timezone key.
 
 .PARAMETER Hostname
 Hostname for the deployed Veeam appliance. Default: "veeam-server"
@@ -336,7 +338,7 @@ Run the script (JSON-only mode -- this is the only supported invocation):
 File Name      : autodeploy.ps1
 Author         : Baptiste TELLIER
 Prerequisite   : PowerShell 7+ and xorriso (via WSL on Windows; native on macOS/Linux)
-Version        : 2.10
+Version        : 2.11
 Creation Date  : 24/09/2025
 Last Modified  : 01/12/2026
 
@@ -465,6 +467,8 @@ $script:KeyClass = [ordered]@{
     LicenseFile                         = 'Common'
     VIASingleDisk                       = 'Common'
     LegacyISOPatch                      = 'Common'
+    Timezone                            = 'Common'
+    HostsEntries                        = 'Common'
 
     SourceISO                           = 'Legacy'
     OutputISO                           = 'Legacy'
@@ -474,8 +478,6 @@ $script:KeyClass = [ordered]@{
     CFGOnly                             = 'Legacy'
     GrubTimeout                         = 'Legacy'
     KeyboardLayout                      = 'Legacy'
-    Timezone                            = 'Legacy'
-    HostsEntries                        = 'Legacy'
     Debug                               = 'Legacy'
     NodeExporter                        = 'Legacy'
     NodeExporterTLSEnabled              = 'Legacy'
@@ -691,23 +693,55 @@ function Test-ParameterSafety {
     }
 
     # HostsEntries is an array, so it is checked separately from the scalar table above.
-    # Each entry is emitted verbatim inside a quoted-'EOF' heredoc, which makes the
-    # content literal to bash -- $, backticks and ! are therefore harmless. Only two
-    # things can actually escape that context, and both corrupt the generated kickstart:
-    #   * an embedded CR/LF, which splits one entry into several /etc/hosts lines
-    #   * an entry that is itself the heredoc terminator, which closes it early and
-    #     spills the remaining entries into the %post script as commands
+    # Legacy mode writes each entry verbatim inside a quoted-'EOF' heredoc of the
+    # kickstart; seed mode writes it inside a YAML literal block of the cloud-init
+    # user-data. In both, $, backticks, quotes and ! are literal. What can escape:
+    #   * an embedded CR/LF, which splits one entry into several lines
+    #   * an entry equal to EOF, which closes the kickstart heredoc early
+    #   * a BOM or another control character, which makes the YAML unparseable
+    #     (cloud-init would then drop the whole user-data, Veeam answer file included)
+    # Entries are trimmed (leading spaces would change the YAML block indentation)
+    # and tabs become spaces.
+    $clean = [System.Collections.Generic.List[string]]::new()
+    $tabsReplaced = $false
     foreach ($entry in $script:HostsEntries) {
         $line = [string]$entry
         if ($line.IndexOfAny([char[]]"`r`n") -ge 0) {
             throw "HostsEntries contains an entry with an embedded line break: '$line'. Each array element must be a single /etc/hosts line -- split it into separate elements."
         }
-        if ($line.Trim() -eq 'EOF') {
-            throw "HostsEntries contains an entry equal to 'EOF'. That is the heredoc terminator used to write /etc/hosts in the kickstart, so it would truncate the block and execute the remaining entries as shell commands."
+        if ($line.Contains("`t")) {
+            $line = $line.Replace("`t", ' ')
+            $tabsReplaced = $true
         }
+        $line = $line.Trim()
+        if ($line -eq 'EOF') {
+            throw "HostsEntries contains an entry equal to 'EOF'. Legacy mode writes /etc/hosts through an EOF heredoc in the kickstart, so it would truncate the block. Remove that entry."
+        }
+        foreach ($ch in $line.ToCharArray()) {
+            if ([int]$ch -lt 0x20 -or [int]$ch -eq 0x7F -or [int]$ch -eq 0xFEFF) {
+                throw ("HostsEntries entry {0} contains a control character or a byte order mark (U+{1:X4}). Each entry must be plain text: '<ip> <name> [alias...]'." -f ($clean.Count + 1), [int]$ch)
+            }
+        }
+        $clean.Add($line)
     }
+    if ($tabsReplaced) { Write-Log "HostsEntries: tabs replaced by spaces." 'Info' }
+    $script:HostsEntries = [string[]]$clean.ToArray()
 
     Write-Log "Parameter safety validation passed" 'Info'
+}
+
+function Test-TimezoneShape {
+    # IANA name shape (Europe/Paris, America/Argentina/Buenos_Aires, Etc/GMT+1, UTC).
+    # Shape only: [TimeZoneInfo] would accept Windows names on a Windows build host and
+    # reads the build host's zone data, not the appliance's. Seed mode fails on a bad
+    # value (cloud-init's timezone module would fail on the appliance); legacy mode
+    # only warns, so JSON files that worked before keep working.
+    param([AllowEmptyString()][string]$Value, [switch]$Strict)
+    if ([string]::IsNullOrEmpty($Value)) { return }
+    if ($Value -cmatch '\A(UTC|[A-Za-z][A-Za-z0-9_+\-]*(/[A-Za-z0-9_+\-]+){1,2})\z' -and $Value -notmatch '\.\.') { return }
+    $msg = "Timezone '$Value' is not an IANA time zone name such as 'Europe/Paris', 'America/New_York' or 'UTC' (Windows names such as 'Romance Standard Time' are not accepted)."
+    if ($Strict) { throw $msg }
+    Write-Log "$msg Writing it anyway." 'Warn'
 }
 
 function Test-HostsEntryShape {
@@ -2180,6 +2214,8 @@ function Set-SeedModeDefault {
         VIASingleDisk                       = $false
         HighAvailabilityTimeout             = 28800   # Veeam default (8 h)
         ExternalManagersInstallationTimeout = 1800    # Veeam default (30 min)
+        Timezone                            = ""      # 2.11: absent = no cloud-init key (not Europe/Paris)
+        HostsEntries                        = @()
     }
     $present = @($Config.PSObject.Properties.Name)
     foreach ($name in $seedDefaults.Keys) {
@@ -2677,6 +2713,50 @@ function ConvertTo-LFJson {
     return (($InputObject | ConvertTo-Json -Depth 10) -replace "`r`n", "`n")
 }
 
+function Get-CloudConfigDocument {
+    # Builds the cloud-init user-data (LF). The Veeam answer file stays the first
+    # write_files item, so with no HostsEntries and no Timezone the output is
+    # byte-identical to 2.10.
+    #
+    # Literal blocks (|): YAML does not interpret quotes, '#', ':' or '$' inside them,
+    # so no escaping is needed. Every content line is indented by 6 spaces. The hosts
+    # block starts with a fixed marker line, so a user line never sets the block's
+    # indentation (entries are trimmed and free of control characters, see
+    # Test-ParameterSafety). The markers match the legacy kickstart block.
+    param(
+        [Parameter(Mandatory)][string]$AnswerJson,
+        [AllowEmptyCollection()][string[]]$HostsEntries = @(),
+        [AllowEmptyString()][string]$Timezone = ''
+    )
+    $indent = { param($text) ($text -split "`n" | ForEach-Object { "      $_" }) -join "`n" }
+    $lines = @(
+        '#cloud-config'
+        'write_files:'
+        '  - path: /opt/veeam/hostmanager/veeamhostmanager-init.cfg'
+        "    permissions: '0600'"
+        '    content: |'
+        (& $indent $AnswerJson)
+    )
+    if (@($HostsEntries).Count -gt 0) {
+        # No defer: written in the init stage, before the network and Veeam services start.
+        # append: true keeps the stock localhost and hostname lines.
+        $block = @('# --- autodeploy: custom entries (begin) ---') + $HostsEntries + @('# --- autodeploy: custom entries (end) ---')
+        $lines += @(
+            '  - path: /etc/hosts'
+            '    append: true'
+            "    owner: 'root:root'"
+            "    permissions: '0644'"
+            '    content: |'
+            (& $indent ($block -join "`n"))
+        )
+    }
+    if (-not [string]::IsNullOrEmpty($Timezone)) {
+        # Single-quoted; Test-TimezoneShape excludes quotes.
+        $lines += "timezone: '$Timezone'"
+    }
+    return ($lines -join "`n") + "`n"
+}
+
 function New-SeedFileSet {
     # Returns file name -> content (LF line endings) for the cidata seed ISO.
     param([Parameter(Mandatory)][string]$Timestamp)
@@ -2691,20 +2771,8 @@ function New-SeedFileSet {
         }
     }
 
-    # The answer file goes inside a YAML literal block (|): YAML does not interpret
-    # quotes, '#', ':' or '$' there, so no escaping is needed. Every line is indented
-    # by 6 spaces, at least as deep as the block itself.
-    $answerJson = ConvertTo-LFJson (Get-AnswerFileObject)
-    $indented = ($answerJson -split "`n" | ForEach-Object { "      $_" }) -join "`n"
-    $files['user-data'] = @(
-        '#cloud-config'
-        'write_files:'
-        '  - path: /opt/veeam/hostmanager/veeamhostmanager-init.cfg'
-        "    permissions: '0600'"
-        '    content: |'
-        $indented
-    ) -join "`n"
-    $files['user-data'] += "`n"
+    $files['user-data'] = Get-CloudConfigDocument -AnswerJson (ConvertTo-LFJson (Get-AnswerFileObject)) `
+        -HostsEntries @($HostsEntries) -Timezone ([string]$Timezone)
 
     # Single-quoted: a valid hostname such as 12345, true, off or 0x1F is not a string
     # in plain YAML. Hostname cannot contain a quote (RFC 1123 check).
@@ -2762,6 +2830,12 @@ function Show-SeedSummary {
             Write-Host "Network        : $StaticIP/$prefix via $Gateway on interface $InterfaceName (experimental, no MAC)" -ForegroundColor Green
             Write-Host "                 If the console shows a DHCP address instead, the interface name did not match: set MacAddress." -ForegroundColor Yellow
         }
+    }
+    if (-not [string]::IsNullOrEmpty([string]$Timezone)) {
+        Write-Host "Timezone       : $Timezone (requested via cloud-init, verify in Host Management)" -ForegroundColor Green
+    }
+    if (@($HostsEntries).Count -gt 0) {
+        Write-Host "Hosts entries  : $(@($HostsEntries).Count) appended to /etc/hosts (requested via cloud-init, not checkable remotely)" -ForegroundColor Green
     }
     Write-Host "Requires       : Veeam 13.2.0.193 or later (use LegacyISOPatch for older builds)" -ForegroundColor Yellow
     Write-Host ""
@@ -2848,7 +2922,7 @@ try {
     Start-Transcript -Path $logFile -Append
 
     Write-Log "=================================================================================================="
-    Write-Log "Veeam ISO Customization Script - Version 2.10"
+    Write-Log "Veeam ISO Customization Script - Version 2.11"
     Write-Log "=================================================================================================="
 
     # JSON-ONLY MODE: defaults first, JSON wins for any key it defines.
@@ -2864,6 +2938,7 @@ try {
     }
     Test-ParameterSafety
     Test-HostsEntryShape
+    Test-TimezoneShape -Value ([string]$Timezone) -Strict:(-not $script:LegacyISOPatch)
     Write-Log "Configuration loaded from JSON file: $ConfigFile" 'Info'
 
     # Post-load validation (ValidateSet was on the param block, now gone).
