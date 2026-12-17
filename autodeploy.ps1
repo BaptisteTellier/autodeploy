@@ -12,7 +12,7 @@ Baptiste TELLIER
 .COPYRIGHT
 Copyright (c) 2025 Baptiste TELLIER
 
-.VERSION 2.11
+.VERSION 2.12
 
 .DESCRIPTION
 Automates unattended installation and initial configuration of Veeam appliances
@@ -338,9 +338,9 @@ Run the script (JSON-only mode -- this is the only supported invocation):
 File Name      : autodeploy.ps1
 Author         : Baptiste TELLIER
 Prerequisite   : PowerShell 7+ and xorriso (via WSL on Windows; native on macOS/Linux)
-Version        : 2.11
+Version        : 2.12
 Creation Date  : 24/09/2025
-Last Modified  : 01/12/2026
+Last Modified  : 17/12/2026
 
 REQUIREMENTS:
 - xorriso:
@@ -700,6 +700,9 @@ function Test-ParameterSafety {
     #   * an entry equal to EOF, which closes the kickstart heredoc early
     #   * a BOM or another control character, which makes the YAML unparseable
     #     (cloud-init would then drop the whole user-data, Veeam answer file included)
+    #   * U+0085, U+2028 or U+2029: line breaks for the YAML 1.1 parser of cloud-init,
+    #     so they would end the write_files block and inject cloud-config keys
+    #     (runcmd, users...). C1 controls and Unicode format characters go with them.
     # Entries are trimmed (leading spaces would change the YAML block indentation)
     # and tabs become spaces.
     $clean = [System.Collections.Generic.List[string]]::new()
@@ -718,7 +721,13 @@ function Test-ParameterSafety {
             throw "HostsEntries contains an entry equal to 'EOF'. Legacy mode writes /etc/hosts through an EOF heredoc in the kickstart, so it would truncate the block. Remove that entry."
         }
         foreach ($ch in $line.ToCharArray()) {
-            if ([int]$ch -lt 0x20 -or [int]$ch -eq 0x7F -or [int]$ch -eq 0xFEFF) {
+            $cat = [char]::GetUnicodeCategory($ch)
+            if ([int]$ch -lt 0x20 -or [int]$ch -eq 0x7F -or [int]$ch -eq 0xFEFF -or
+                ([int]$ch -ge 0x80 -and [int]$ch -le 0x9F) -or [int]$ch -eq 0x2028 -or [int]$ch -eq 0x2029 -or
+                $cat -eq [System.Globalization.UnicodeCategory]::Format -or
+                $cat -eq [System.Globalization.UnicodeCategory]::Control -or
+                $cat -eq [System.Globalization.UnicodeCategory]::LineSeparator -or
+                $cat -eq [System.Globalization.UnicodeCategory]::ParagraphSeparator) {
                 throw ("HostsEntries entry {0} contains a control character or a byte order mark (U+{1:X4}). Each entry must be plain text: '<ip> <name> [alias...]'." -f ($clean.Count + 1), [int]$ch)
             }
         }
@@ -2709,8 +2718,13 @@ function Get-AnswerFileObject {
 
 function ConvertTo-LFJson {
     # ConvertTo-Json emits the platform newline (CRLF on Windows); the seed files are LF.
+    # U+0085, U+2028 and U+2029 are left raw by ConvertTo-Json but are line breaks for
+    # the YAML parser of cloud-init: the answer file sits in a YAML literal block of
+    # user-data, so a raw one in any string value (a description, a domain field) would
+    # end the block. They are written as JSON \u escapes instead (same JSON value).
     param([Parameter(Mandatory)]$InputObject)
-    return (($InputObject | ConvertTo-Json -Depth 10) -replace "`r`n", "`n")
+    $json = ($InputObject | ConvertTo-Json -Depth 10) -replace "`r`n", "`n"
+    return $json.Replace([string][char]0x85, '\u0085').Replace([string][char]0x2028, '\u2028').Replace([string][char]0x2029, '\u2029')
 }
 
 function Get-CloudConfigDocument {
@@ -2922,7 +2936,7 @@ try {
     Start-Transcript -Path $logFile -Append
 
     Write-Log "=================================================================================================="
-    Write-Log "Veeam ISO Customization Script - Version 2.11"
+    Write-Log "Veeam ISO Customization Script - Version 2.12"
     Write-Log "=================================================================================================="
 
     # JSON-ONLY MODE: defaults first, JSON wins for any key it defines.
