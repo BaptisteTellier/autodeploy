@@ -16,6 +16,10 @@ This PowerShell script automates the unattended deployment of Veeam Software App
 - Youtube video - French audi with Eng Sub : [Part 1](https://www.youtube.com/watch?v=Ri877QyX6i8) [Part 2](https://www.youtube.com/watch?v=fIvcHSPhUUM) [Part 3](https://www.youtube.com/watch?v=MwQcrLufKDU) [Part 4](https://www.youtube.com/watch?v=O56TzfvDNT0) [Part 5](https://www.youtube.com/watch?v=-LA9wKzujyA) 
 ---
 
+## What's New (v2.12)
+- **Security fix: cloud-config injection through `HostsEntries`**: an entry containing U+2028, U+2029 or U+0085 passed the 2.11 check, but cloud-init's YAML parser reads these characters as line breaks. Such an entry could end the `/etc/hosts` block and add cloud-config keys (for example `runcmd`) that run as root at first boot. Both modes now refuse these characters, C1 control characters (U+0080 to U+009F) and Unicode format characters (zero-width spaces, direction marks).
+- The same three characters are now written as `\u` escapes in the Host Management answer file inside `user-data`, so a string value (for example a user description) can no longer end that block either. The JSON values are unchanged.
+
 ## What's New (v2.11)
 - **`Timezone` and `HostsEntries` in seed mode (experimental)**: both keys are now accepted in both modes, so one JSON builds the same appliance with the seed ISO or the patched ISO.
   - `Timezone` (IANA name such as `Europe/Paris` or `UTC`) is written as the cloud-init `timezone:` key. Check it in Host Management after the first boot.
